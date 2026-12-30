@@ -11,9 +11,9 @@ fy:'M3 4h7v16H3zM14 4h7v16h-7zM3 10h7m4 5h7',
 analysis:'M2 20h20M5 17V9h3v8m3 0V4h3v13m3 0v-6h3v6',
 more:'M4 12h1m6 0h1m6 0h1'};
 const tools={history:'История',risk:'Риск / прибыль',ruler:'Линейка',rect:'Прямоугольник',level:'Уровни',clusters:'Кластеры',accounts:'Счета',fy:'Ф/Ю',analysis:'Анализ',more:'Ещё'};
-const labels=['Объём','Дельта','Δ ОИ','ОИ','Ф/Ю','Счета','OTC'],groups=['Физики · лонг','Физики · шорт','Юрики · лонг','Юрики · шорт'];
+const labels=['Объём','Дельта','Δ ОИ','ОИ','Ф/Ю 1','Счета','OTC','Ф/Ю ×2'],groups=['Физики · лонг','Физики · шорт','Юрики · лонг','Юрики · шорт'];
 const fmt=x=>x==null||!Number.isFinite(x)?'—':x.toLocaleString('ru-RU',{maximumFractionDigits:4}),sg=x=>x>0?'+'+fmt(x):fmt(x),short=x=>Math.abs(x)>=1e6?+(x/1e6).toFixed(2)+'м':Math.abs(x)>=1000?+(x/1000).toFixed(1)+'к':fmt(x),clamp=(n,a,b)=>Math.max(a,Math.min(n,b)),color=v=>v<0?down:up,dt=s=>s.slice(8,10)+'.'+s.slice(5,7)+(s.length>10?' '+s.slice(11):''),nfmt=(x)=>x.toFixed(2).replace('.',',');
-let raw=[],bars=[],contract='',limit=0,span=1,first=0,tf=5,mode=0,group=0,cumu=false,flags=[true,true,true,true],threshold=0,marks=[],active='',popup='',drag=null,pointer=null,timer,toastTimer,serial=0;
+let raw=[],bars=[],contract='',limit=0,span=1,first=0,tf=5,mode=globalThis.siFyDualV23?7:0,group=0,cumu=false,flags=[true,true,true,true],threshold=0,marks=[],active='',popup='',drag=null,pointer=null,timer,toastTimer,serial=0;
 let W,H,X,Y,T,B,dx,lo,hi,px,py,ix,price;
 const notify=t=>{clearTimeout(toastTimer);id('toast').textContent=t;id('toast').hidden=false;toastTimer=setTimeout(()=>id('toast').hidden=true,3200)};
 id('tools').innerHTML=Object.entries(tools).map(([k,v])=>(['ruler','clusters','analysis'].includes(k)?'<hr>':'')+'<button id="'+k+'" title="'+v+'" aria-label="'+v+'"><svg viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>'+(['ruler','rect','level'].includes(k)?'':v)+'</button>').join('');
@@ -56,9 +56,9 @@ function home(){resetPriceScaleV17(false);span=Math.min(limit,innerWidth<650?76:
 function zoom(f,r=0.5){if(!bars.length)return;let n=clamp(Math.round(span*f),Math.min(8,limit),limit);first=clamp(Math.round(first+(span-n)*r),0,limit-n);span=n;pointer=null;draw()}
 function buttons(){
  const groupFlagsV21=globalThis.siParticipantMarkersV21?.enabled||flags;
- for(let k in tools)id(k).classList.toggle('active',k===active||k===popup||(k==='clusters'&&groupFlagsV21.some(Boolean))||(k==='history'&&!id('replay').hidden)||(mode===4&&k==='fy')||(mode===5&&k==='accounts'));
+ for(let k in tools)id(k).classList.toggle('active',k===active||k===popup||(k==='clusters'&&groupFlagsV21.some(Boolean))||(k==='history'&&!id('replay').hidden)||((mode===4||mode===7)&&k==='fy')||(mode===5&&k==='accounts'));
  id('clusters').querySelector('em')?.remove();if(groupFlagsV21.some(Boolean))id('clusters').insertAdjacentHTML('beforeend','<em>'+groupFlagsV21.filter(Boolean).length+'</em>');
- const lastValue=id('val')?.textContent||'';id('tabs').innerHTML=labels.map((v,i)=>'<button data-tab="'+i+'" class="'+(mode===i?'active':'')+'">'+v+'</button>').join('')+'<span id="val">'+lastValue+'</span>';
+ const lastValue=id('val')?.textContent||'';id('tabs').classList.add('fy-tabs-v23');id('tabs').innerHTML=[7,...labels.slice(0,7).map((_,i)=>i)].map(i=>'<button data-tab="'+i+'" class="'+(mode===i?'active':'')+'"'+(i===7?' aria-label="Две гистограммы ФИЗ и ЮР"':'')+'>'+labels[i]+'</button>'+((i===7&&mode===7)?'<button type="button" id="fy-data-v23">Данные Ф/Ю</button>':'')).join('')+'<span id="val">'+lastValue+'</span>';
 }
 function line(x,y,a,b,s,w=1,d=[]){ctx.beginPath();ctx.setLineDash(d);ctx.strokeStyle=s;ctx.lineWidth=w;ctx.moveTo(x,y);ctx.lineTo(a,b);ctx.stroke();ctx.setLineDash([])}
 function box(x,y,w,h,s){ctx.fillStyle=s;ctx.fillRect(x,y,w,h)}
@@ -75,7 +75,8 @@ function draw(){
  if(pinV21&&(pinV21.rows!==bars||pinV21.tf!==tf||pinV21.first!==first||pinV21.span!==span||pinV21.limit!==limit||pinV21.w!==W||pinV21.h!==H||pinV21.ticker!==contract||pinV21.replay!==!id('replay').hidden))clearPinV21();
  if(!bars.length||!W||H<75||!c.clientWidth)return;
  const small=W<650,view=bars.slice(first,first+span),last=view.at(-1),sel=pointer?view[clamp(Math.floor(pointer.x/((W-(small?55:74))/span)),0,span-1)]:last;
- X=W-(small?55:74);B=H-24;Y=B-clamp(H*.215,80,200);T=Math.min(Y*.24,64);dx=X/span;
+ X=W-(small?55:74);B=H-24;const dual=mode===7?globalThis.siFyDualV23:null,dualGeometry=dual?.geometry(B);Y=dualGeometry?.priceBottom??B-clamp(H*.215,80,200);T=Math.min(Y*.24,64);dx=X/span;
+ const fyFrame=dual?.frame(contract,bars,first,Math.min(first+span,limit),tf,!id('replay').hidden,raw);
  const marksV21=globalThis.siParticipantMarkersV21, mf=marksV21?.frame(contract,bars,first,Math.min(first+span,limit),tf,!id('replay').hidden,raw);
  const railTop=W<650?50:53, railHeight=mf&&Y>=150?Math.min(72,Math.max(40,Math.floor((Y-80-railTop)/4)*4)):0;
  if(railHeight)T=Math.max(T,railTop+railHeight+7);
@@ -99,14 +100,14 @@ function draw(){
  line(X,0,X,B,'#34394b');line(0,Y,W,Y,'#363d50');line(0,B,W,B,grid);
  const vals=view.map(metric),non=vals.filter(v=>v!=null),isAbs=mode===3||(mode===4||mode===5)&&cumu;
  let vmin=isAbs?Math.min(...non):Math.min(0,...non),vmax=isAbs?Math.max(...non):Math.max(0,...non),vy=v=>B-3-(B-Y-44)*(v-vmin)/Math.max(1,vmax-vmin);
- if(non.length){text(short(vmax),W-7,Y+42,mute,'right');if(B-Y>86)text(short(vmin),W-7,B-9,mute,'right');line(0,vy(isAbs?vmin:0),X,vy(isAbs?vmin:0),'#333b4e')}
- else text('Нет данных за видимый период',X/2,(B+Y+31)/2,mute,'center');
+ if(!dual&&non.length){text(short(vmax),W-7,Y+42,mute,'right');if(B-Y>86)text(short(vmin),W-7,B-9,mute,'right');line(0,vy(isAbs?vmin:0),X,vy(isAbs?vmin:0),'#333b4e')}
+ else if(!dual)text('Нет данных за видимый период',X/2,(B+Y+31)/2,mute,'center');
  ctx.save();ctx.beginPath();ctx.rect(0,0,X,B);ctx.clip();
  const riskFrameV15=nativeV15&&riskV15.frame({...nativeV15,ctx,first,span,px,py,dx,low:lo,high:hi,right:X,top:T,bottom:Y,dpr:devicePixelRatio||1});riskFrameV15?.under();
  const w=clamp(dx*.69,1,32);
  for(let [j,b] of view.entries()){
  let x=px(first+j),s=color(b.p-b.o),v=vals[j];
- if(v!=null){if(isAbs){if(vals[j-1]!=null)line(x-dx,vy(vals[j-1]),x,vy(v),blue,1.6);box(x-1,vy(v)-1,2,2,blue)}
+   if(!dual&&v!=null){if(isAbs){if(vals[j-1]!=null)line(x-dx,vy(vals[j-1]),x,vy(v),blue,1.6);box(x-1,vy(v)-1,2,2,blue)}
  else box(x-w/2,vy(0),w,vy(v)-vy(0),(mode===0?s:color(v))+'bd')}
  }
  // Off-screen candles must never paint over volume. Its scale is independent.
@@ -116,6 +117,7 @@ function draw(){
  line(x,py(b.h),x,py(b.l),s,Math.min(1.3,dx));box(x-w/2,py(Math.max(b.p,b.o)),w,Math.max(1,Math.abs(py(b.p)-py(b.o))),s);
  }
  riskFrameV15?.over();overlays(view);for(let m of marks)paint(m);if(drag?.mark)paint(drag.mark);ctx.restore();ctx.restore();
+ if(fyFrame)dual.paint(ctx,fyFrame,{width:X,step:dx,g:dualGeometry,selected:pointer?ix(pointer.x)-first:-1});
  if(railHeight)marksV21.paint(ctx,mf,{width:X,top:railTop,height:railHeight,step:dx,selected:pointer?ix(pointer.x)-first:-1});
  let s=color(last.p-last.o);const lastYV17=py(last.p);if(lastYV17>=priceTopV17&&lastYV17<=Y){line(0,lastYV17,X,lastYV17,s,1,[3,3]);ctx.save();ctx.beginPath();ctx.rect(X,0,W-X,Y);ctx.clip();axis(lastYV17,fmt(last.p),s===up?'#168f86':'#d44657');ctx.restore();}
  if(pointer&&!drag){let x=px(ix(pointer.x)),y=pointer.y;line(x,0,x,B,'#77819b',1,[4,4]);
@@ -123,11 +125,12 @@ function draw(){
  let xx=clamp(x,50,X-50);box(xx-50,B,100,23,'#414d67');text(dt(sel.t),xx,H-12,'white','center')}
  id('ohlc').innerHTML='<b>'+contract+' · '+({5:'5М',15:'15М',30:'30М',60:'1Ч',240:'4Ч',1440:'1Д'})[tf]+'</b><span style="color:'+color(sel.p-sel.o)+'">'+['О','В','Н','З'].map((l,i)=>l+' '+[sel.o,sel.h,sel.l,sel.p][i]).join(' &nbsp; ')+'</span><span class="extra" style="color:'+color(sel.p-sel.o)+'">'+sg(roundP(sel.p-sel.o))+' ('+nfmt((sel.p/sel.o-1)*100)+'%)</span>';
  id('legend').innerHTML='Метки ▾ &nbsp; '+(marksV21?.enabled.some(Boolean)?(tf!==5?'ФИЗ/ЮР: выберите 5М':(small?'○ ЮР · □ ФИЗ':marksV21.legend)):'ФИЗ/ЮР: выключены');
- id('stamp').textContent=dt(sel.t).slice(0,5)+'.'+sel.t.slice(0,4)+' '+sel.t.slice(11);id('val').textContent=((mode===4||mode===5)?groups[group]+(cumu?' · итог':' · Δ')+'  ':'')+fmt(metric(sel));
+ id('stamp').textContent=dt(sel.t).slice(0,5)+'.'+sel.t.slice(0,4)+' '+sel.t.slice(11);id('val').textContent=dual?(tf===5?'Данные '+fyFrame.coverage.available+'/'+fyFrame.coverage.total+' · без баланса: '+fyFrame.coverage.balanceMissing+(fyFrame.coverage.diagnostic?' · диагностика: '+fyFrame.coverage.diagnostic:''):'Выберите 5М'):((mode===4||mode===5)?groups[group]+(cumu?' · итог':' · Δ')+'  ':'')+fmt(metric(sel));
  id('tip').hidden=!pointer||!!drag||!$('#replay').hidden&&!!timer;
  if(!id('tip').hidden){let tip=id('tip');tip.innerHTML='<b>'+dt(sel.t)+'</b><br>Объём &nbsp; '+fmt(sel.v)+'<br>Покупки &nbsp; '+fmt(sel.buy)+'<br>Продажи &nbsp; '+fmt(sel.sell)+'<br>Дельта &nbsp; '+sg(sel.delta)+'<br>Δ ОИ &nbsp; '+sg(sel.doi)+'<br>ОИ &nbsp; '+fmt(sel.oi)+((mode===4||mode===5)?'<br>'+groups[group]+' &nbsp; '+fmt(metric(sel)):'');
  const hitRow=railHeight&&pointer.y>=railTop&&pointer.y<railTop+railHeight?Math.floor((pointer.y-railTop)/(railHeight/4)):null;
- if(mf){const detail=marksV21.detail(mf.points[ix(pointer.x)-first],hitRow);tip.innerHTML=hitRow!==null?detail:tip.innerHTML+'<hr>'+detail;}
+ if(fyFrame&&pointer.y>=dualGeometry.top){tip.innerHTML=dual.detail(fyFrame.points[ix(pointer.x)-first]);}
+ else if(mf){const detail=marksV21.detail(mf.points[ix(pointer.x)-first],hitRow);tip.innerHTML=hitRow!==null?detail:tip.innerHTML+'<hr>'+detail;}
  tip.style.maxWidth=Math.max(100,Math.min(340,W-18))+'px';tip.style.whiteSpace='normal';tip.style.fontSize='12px';tip.style.lineHeight='1.34';tip.style.left=clamp(pointer.x+(pointer.x>X/2?-tip.offsetWidth-18:18),4,W-tip.offsetWidth-5)+'px';tip.style.top=clamp(pointer.y-70,3,Math.max(3,H-tip.offsetHeight-6))+'px'}
 }
 function paint(m){
@@ -195,7 +198,8 @@ c.onpointerdown=e=>{
    c.setPointerCapture(e.pointerId);c.classList.add('si-price-axis-v17');draw();return;
  }
  closeMenu();pause();c.setPointerCapture(e.pointerId);pointer=point(e);let {x,y}=pointer;drag={x,y,first};
- if(e.pointerType==='touch'&&e.isPrimary!==false&&!active&&tf===5&&Y>=150&&globalThis.siParticipantMarkersV21?.enabled.some(Boolean)){
+ if(e.pointerType==='touch'&&e.isPrimary!==false&&!active&&mode===7&&tf===5&&raw.x>=0&&raw.x<X&&raw.y>=Y+33&&raw.y<B)tapV21={id:e.pointerId,x:raw.x,y:raw.y,first,rows:bars};
+ else if(e.pointerType==='touch'&&e.isPrimary!==false&&!active&&tf===5&&Y>=150&&globalThis.siParticipantMarkersV21?.enabled.some(Boolean)){
    const top=W<650?50:53,h=Math.min(72,Math.max(40,Math.floor((Y-80-top)/4)*4));
    if(raw.x>=0&&raw.x<X&&raw.y>=top&&raw.y<top+h)tapV21={id:e.pointerId,x:raw.x,y:raw.y,first,rows:bars};
  }
@@ -278,7 +282,7 @@ c.addEventListener('wheel',onChartWheelV20,{passive:false});
 id('minus').onclick=()=>zoom(1.4);id('plus').onclick=()=>zoom(.7);id('fit').onclick=()=>{span=limit;first=0;draw()};id('home').onclick=home;
 id('ticker').onchange=()=>{range();load(true)};id('tf').onchange=()=>load(true);id('load').onclick=()=>load(true);
 function tabMode(i){mode=i;buttons();draw()}
-id('tabs').onclick=e=>{if(!bars.length)return;let i=e.target.dataset.tab;if(i!=null){tabMode(+i);if(mode===6&&!otc.size)otcMenu();if(mode===4||mode===5)menu(mode===4?'fy':'accounts')}};
+id('tabs').onclick=e=>{if(e.target.id==='fy-data-v23'){globalThis.siFyDualUIV23?.open();return;}if(!bars.length)return;let i=e.target.dataset.tab;if(i!=null){tabMode(+i);if(mode===6&&!otc.size)otcMenu();if(mode===4||mode===5)menu(mode===4?'fy':'accounts')}};
 function pause(){clearInterval(timer);timer=null;id('play').textContent='Пуск'}
 function frame(n){limit=clamp(n,1,bars.length);id('frame').value=limit;id('clock').textContent=dt(bars[limit-1].t);span=Math.min(limit,Math.max(span,innerWidth<650?50:100));first=limit-span;if(limit===bars.length)pause();draw()}
 function replay(on){

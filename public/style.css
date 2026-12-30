@@ -22,3 +22,11 @@
 #legend[type=button]:hover,#legend[type=button]:focus-visible{border-color:#6ed4be;background:#243545}
 @media(max-width:650px){#legend[type=button]{top:27px;height:22px;font-size:11px;gap:4px}}
 @media(max-height:500px){#legend[type=button]{top:19px}}
+
+/* v23: dual histogram is a distinct tab; keep all old indicators accessible. */
+#tabs.fy-tabs-v23{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;align-items:center;height:28px}
+#tabs.fy-tabs-v23 button{flex:0 0 auto}
+#tabs.fy-tabs-v23 [data-tab="7"]{font-weight:bold;white-space:nowrap}
+#tabs #fy-data-v23{font-size:12px;border-color:#43556e;color:#a8d7f0}
+.fy-dual-info-v23{padding:10px 4px;line-height:1.55}.fy-dual-info-v23 p{margin:8px 0}
+.fy-dual-info-v23 button{margin:8px 0}

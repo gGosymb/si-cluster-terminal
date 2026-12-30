@@ -30,6 +30,7 @@
       ['clusterSearchV11','si-search-v11-palette','Поиск кластеров','Поиск M5 × цена в загруженных сделках','объем дельта ои физ юр поиск'],
       ['clusters','clusters','Кластеры','Метки объёма и изменения ОИ','дельта сделки footprint'],
       ['accounts','accounts','Счета','Количество участников по группам','счёт участники fiz yur'],
+      ['fyDualV23','fy-dual-palette-v23','Ф/Ю · две гистограммы','Раздельные Δ лонгов и шортов ЮР и ФИЗ под графиком','физ юрид физики юрики futoi f&y гистограмма'],
       ['fy','fy','Ф/Ю','Позиции физлиц и юрлиц','физ юрид физики юрики futoi f&y'],
     ]],
     ['Опционы', [
@@ -109,7 +110,7 @@
     const select=byId('page');
     if(select.selectedIndex!==index){select.selectedIndex=index;select.dispatchEvent(new Event('change',{bubbles:true}));}
   }
-  const chartSpecific=new Set(['history','depth','builds','risk','ruler','rect','level','profile','clusters','accounts','fy','analysis']);
+  const chartSpecific=new Set(['history','depth','builds','risk','ruler','rect','level','profile','clusters','accounts','fy','fyDualV23','analysis']);
   function ready() {
     if(typeof bars!=='undefined' && bars.length) return true;
     if(typeof notify==='function')notify('Сначала загрузи бары для выбранного контракта.');

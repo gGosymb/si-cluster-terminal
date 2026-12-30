@@ -42,10 +42,11 @@
       const v=levels(r.values), tradeDate=r.closeTime.slice(0,10);
       const valid=!!v&&r.tradeDate===tradeDate&&(archive|| (pub!==null&&pub>=ns&&nonneg(r.session)&&nonneg(r.seq)
         &&(r.tradeSessionDate==null||day(r.tradeSessionDate))));
-      const complete=valid&&!archive&&day(r.tradeSessionDate)&&safeBalance(v)&&v.every(nonneg)
+      const positionComplete=valid&&!archive&&safeBalance(v);
+      const complete=positionComplete&&day(r.tradeSessionDate)&&v.every(nonneg)
         &&v.slice(4).every((n,i)=>n<=v[i]&&(n===0)===(v[i]===0));
-      const eligible=complete&&pub<ns+M5NS;
-      const one={id,archive,pub,ms,valid,complete,eligible,tradeDate,v,session:r.session??null,seq:r.seq??null,tradingDay:r.tradeSessionDate??null,publishedAt:archive?null:r.publishedAt};
+      const positionEligible=positionComplete&&pub<ns+M5NS,eligible=complete&&pub<ns+M5NS;
+      const one={id,archive,pub,ms,valid,complete,eligible,positionComplete,positionEligible,tradeDate,v,session:r.session??null,seq:r.seq??null,tradingDay:r.tradeSessionDate??null,publishedAt:archive?null:r.publishedAt};
       const slot=slots.get(ms)||[];slot.push(one);slots.set(ms,slot);
     }
     return slots;
@@ -61,8 +62,10 @@
     if(pool.some(p=>!p.valid)||!pool.every(p=>samePacket(pool[0],p)))return null;
     return pool.reduce((a,b)=>priorities.indexOf(a.id)>priorities.indexOf(b.id)?a:b);
   }
-  const sequence=(cur,prev)=>!!(cur?.complete&&prev?.complete&&cur.ms-prev.ms===M5&&cur.id===prev.id&&cur.tradeDate===prev.tradeDate&&cur.session===prev.session&&cur.tradingDay===prev.tradingDay&&cur.seq===prev.seq+1);
-  const adjacent=(cur,prev)=>!!(cur?.eligible&&prev?.eligible&&sequence(cur,prev));
+  const sequence=(cur,prev,positionsOnly=false)=>!!((positionsOnly?cur?.positionComplete&&prev?.positionComplete:cur?.complete&&prev?.complete)&&cur.ms-prev.ms===M5&&cur.id===prev.id&&cur.tradeDate===prev.tradeDate&&cur.session===prev.session&&cur.tradingDay===prev.tradingDay&&cur.seq===prev.seq+1);
+  const balanceDiff=v=>Array.isArray(v)&&nonneg(v[0]+v[2])&&nonneg(v[1]+v[3])?v[0]+v[2]-v[1]-v[3]:null;
+  const rawSequence=(c,p)=>!!(c?.valid&&p?.valid&&!c.archive&&!p.archive&&day(c.tradingDay)&&c.tradingDay===p.tradingDay&&c.id===p.id&&c.tradeDate===p.tradeDate&&c.session===p.session&&c.seq===p.seq+1&&c.ms-p.ms===M5&&c.pub>=p.pub);
+  const adjacent=(cur,prev,positionsOnly=false)=>!!((positionsOnly?cur?.positionEligible&&prev?.positionEligible:cur?.eligible&&prev?.eligible)&&sequence(cur,prev,positionsOnly));
   const stamp=r=>Array.isArray(r)?r[0]:r?.t;
   const hasTicker=(row,ticker)=>row&&(row.ticker===undefined||row.ticker===ticker)&&(row.secid===undefined||row.secid===ticker);
   const ohlcv=r=>Array.isArray(r)?r.slice(1,6):[r?.o,r?.h,r?.l,r?.p,r?.v];
@@ -146,23 +149,44 @@
       if(cur.archive){
         const prev=pick(slots,ms-M5,cut,replay);
         if(prev?.archive&&prev.tradeDate===cur.tradeDate){
-          input.observedPair=true;input.previous=prev.v.slice();
+          input.observedPair=true;input.previous=prev.v.slice();out.previousPublishedAt=prev.publishedAt;
           out.reason=safeBalance(cur.v)&&safeBalance(prev.v)?'Два соседних архивных среза: только описательные ΔG и изменение среднего размера; без событий и обученных оценок.':'Наблюдаемые срезы есть, но суммы длинных и коротких позиций не сбалансированы. Изменения не рассчитаны.';
         }else out.reason='Архив без проверенной соседней отметки: только описательные уровни.';
+        if(opts.positionsOnly===true&&prev?.archive&&prev.tradeDate===cur.tradeDate&&(balanceDiff(cur.v)!==0||balanceDiff(prev.v)!==0)){
+          out.balanceIssue={before:balanceDiff(prev.v),current:balanceDiff(cur.v)};
+          out.reason='Архивные срезы не сбалансированы. Диагностика без проверенной публикации и сессии недоступна.';
+        }
         continue;
       }
-      const prev=pick(slots,ms-M5,cut,replay);
-      if(!replay&&sequence(cur,prev)&&(!cur.eligible||!prev.eligible)){
-        input.observedPair=true;input.previous=prev.v.slice();
+      const prev=pick(slots,ms-M5,cut,replay), positionsOnly=opts.positionsOnly===true, eligible=p=>positionsOnly?p?.positionEligible:p?.eligible;
+      if(positionsOnly&&(balanceDiff(cur.v)!==0||prev&&balanceDiff(prev.v)!==0)){
+        const before=prev?balanceDiff(prev.v):null,current=balanceDiff(cur.v);out.balanceIssue={before,current};
+        out.reason='Нарушен баланс FUTOI (Σлонг − Σшорт): '+(before??'—')+' → '+(current??'—')+'.';
+        if(opts.positionsDiagnostic===true&&!replay&&before!==null&&current!==null&&rawSequence(cur,prev)){
+          input.diagnosticPair=true;input.previous=prev.v.slice();out.previousPublishedAt=prev.publishedAt;
+          out.timing='Сырые опубликованные изменения, несбалансированные срезы; только диагностика.';
+        }
+        continue;
+      }
+      if(positionsOnly&&!day(cur.tradingDay)){
+        if(!replay&&sequence(cur,prev,true)){
+          input.observedPair=true;input.previous=prev.v.slice();out.previousPublishedAt=prev.publishedAt;
+          out.timing='Ретроспектива: дата торговой сессии не подтверждена.';
+          out.reason='Совпали ID сессии и соседние SEQNUM; календарная дата не заменяет торговую.';
+        }else out.reason='Нет подтверждённой торговой даты для пары FUTOI.';
+        continue;
+      }
+      if(!replay&&sequence(cur,prev,positionsOnly)&&(!eligible(cur)||!eligible(prev))){
+        input.observedPair=true;input.previous=prev.v.slice();out.previousPublishedAt=prev.publishedAt;
         out.timing='Ретроспектива: FUTOI опубликован вне пятиминутного окна исследования.';
         out.reason='Соседние срезы известны ретроспективно: только описательные изменения, без событий и обученных оценок.';
         out.asOfClose=false;continue;
       }
-      if(!cur.eligible){out.reason='Только уровни: не подтверждены полнота, баланс, торговая дата или публикация до следующего M5.';continue;}
-      if(!adjacent(cur,prev)){out.reason='Нет точной соседней пары M5 одного источника, торговой даты и сессии с SEQNUM +1.';continue;}
-      input.previous=prev.v.slice();input.exactPair=true;
+      if(!eligible(cur)){out.reason='Только уровни: не подтверждены полнота, баланс, торговая дата или публикация до следующего M5.';continue;}
+      if(!adjacent(cur,prev,positionsOnly)){out.reason='Нет точной соседней пары M5 одного источника, торговой даты и сессии с SEQNUM +1.';continue;}
+      input.previous=prev.v.slice();input.exactPair=true;out.previousPublishedAt=prev.publishedAt;
       const lag=pick(slots,ms-2*M5,cut,replay);
-      if(adjacent(prev,lag)){input.priorPrevious=lag.v.slice();input.exactTriple=true;}
+      if(adjacent(prev,lag,positionsOnly)){input.priorPrevious=lag.v.slice();input.exactTriple=true;}
       out.reason=input.exactTriple?'Три последовательных проверенных снимка M5.':'Два последовательных проверенных снимка M5; тройка не подтверждена.';
       priceFor(out,rows,i,opts,chart,cur,cut,replay);
     }
