@@ -117,6 +117,17 @@ const style=document.createElement('style');style.textContent=`
 `;document.head.append(style);
 function saveFilters(){storeLocal('tickPartyMask',masks);storeLocal('accountArrows',arrows)}
 function filterIndex(){for(let levels of tapeIndex.values())for(let r of levels.values())select(r,masks);draw()}
+
+const slotOK=i=>Number.isInteger(i)&&i>=0&&i<4;
+globalThis.siClusterFiltersV24=Object.freeze({
+ state:()=>({flags:flags.slice(),masks:masks.map(g=>g.slice()),accounts:arrows.map(v=>!!acct&&!!v),accountMin:acctMin,approx:!!participant,ticksOn:!!ticksOn&&tapeTicker===contract}),
+ toggleFlag:i=>{if(!slotOK(i))return;flags[i]=!flags[i];buttons();draw();},
+ toggleParty:(g,i)=>{if(!Number.isInteger(g)||g<0||g>=3||!slotOK(i))return;masks[g][i]=!masks[g][i];saveFilters();filterIndex();},
+ toggleAccount:i=>{if(!slotOK(i))return;if(!acct){arrows.fill(false);arrows[i]=acct=true;}else{arrows[i]=!arrows[i];if(!arrows.some(Boolean))acct=false;}saveFilters();buttons();draw();},
+ setAccountMin:n=>{if(Number.isSafeInteger(n)&&n>=1){acctMin=n;draw();}},
+ toggleApprox:()=>{participant=!participant;draw();},
+ toggleTape:()=>{if(!ticks.length||tapeTicker!==contract){notify('Сначала загрузи ленту этого контракта.');return;}ticksOn=!ticksOn;draw();}
+});
 indexTicks=function(){tapeIndex=makeIndex(ticks,tf,masks)};
 ingestTicks=function(rows,replace=false,options={}){
  const incoming=prepare(rows,options),origin=options.venue?'moex':'csv';
@@ -140,12 +151,12 @@ tapeMenu=function(){
 };
 const baseOverlay=overlays;
 overlays=function(view){
- const show=acct;acct=false;try{baseOverlay(view)}finally{acct=show}
- if(!show)return;let last=[-50,-50];for(let [j,b] of view.entries()){
+ const show=acct,prevPart=participant,parity=globalThis.siClusterParityV24;acct=false;if(parity)participant=false;try{baseOverlay(view)}finally{acct=show;participant=prevPart;}
+ if(!show)return;const prs=parity?.points(contract,bars,first,Math.min(first+span,limit),tf,!id('replay').hidden,raw);let last=[-50,-50];for(let [j,b] of view.entries()){
   const x=px(first+j);for(let s=0;s<2;s++){
-   const n=b.change[s+4];if(n==null||!n||Math.abs(n)<acctMin||!arrows[2*s+(n<0?1:0)]||x-last[s]<(dx<18?16:27))continue;
+   const n=parity?prs?.[j]?.accounts[s]:b.change[s+4];if(n==null||!n||Math.abs(n)<acctMin||!arrows[2*s+(n<0?1:0)]||x-last[s]<(dx<18?16:27))continue;
    last[s]=x;const y=clamp(s?py(b.h)-9:py(b.l)+9,T+7,Y-7),dir=n>0?-1:1,col=s?'#edafee':'#a3d8ff';
-   ctx.beginPath();ctx.moveTo(x,y+dir*4.5);ctx.lineTo(x-3.5,y-dir*2);ctx.lineTo(x+3.5,y-dir*2);ctx.closePath();ctx.fillStyle=col;ctx.fill();
+   ctx.beginPath();ctx.moveTo(x,y+dir*4.5);ctx.lineTo(x-3.5,y-dir*2);ctx.lineTo(x+3.5,y-dir*2);ctx.closePath();ctx.fillStyle=col;ctx.globalAlpha=parity&&prs?.[j]?.fy.quality==='archive'?.55:1;ctx.fill();ctx.globalAlpha=1;
    if(dx>=33)text((s?'Ш':'Л')+sg(n),x,y+(s?-10:11),col,'center',11)
   }
  }

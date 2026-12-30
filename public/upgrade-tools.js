@@ -28,8 +28,11 @@
     ['Кластеры', [
       ['m5CompareV22','m5compare-palette','ΔОИ и ФИЗ/ЮР за 5 минут','Сделки по ценам и изменения позиций семейства в одном M5','moex algopack лента ои м5 физ юр кластеры'],
       ['clusterSearchV11','si-search-v11-palette','Поиск кластеров','Поиск M5 × цена в загруженных сделках','объем дельта ои физ юр поиск'],
-      ['clusters','clusters','Кластеры','Метки объёма и изменения ОИ','дельта сделки footprint'],
-      ['accounts','accounts','Счета','Количество участников по группам','счёт участники fiz yur'],
+      ['clusters','clusters','Фильтры кластеров','Bid/Ask: рост и сокращение ОИ по сделкам','дельта сделки footprint'],
+      ['accounts','accounts','Счета физлиц','Четыре направления изменения числа держателей','счёт участники fiz yur'],
+      ['clusterPartiesV24','cluster-party-v24','Физики/юрики','12 фильтров: Ф / Ю / ? × Bid / Ask','кластеры участники физики юрики'],
+      ['clusterFlowV24','cluster-flow-v24','Flow (накопит. ОИ)','Накопленные изменения ОИ по сторонам сделок','flow bid ask'],
+      ['clusterOTCV24','cluster-otc-v24','OTC объём','Отдельная панель с изменяемой высотой','otc объём внебиржевые'],
       ['fyDualV23','fy-dual-palette-v23','Ф/Ю · две гистограммы','Раздельные Δ лонгов и шортов ЮР и ФИЗ под графиком','физ юрид физики юрики futoi f&y гистограмма'],
       ['fy','fy','Ф/Ю','Позиции физлиц и юрлиц','физ юрид физики юрики futoi f&y'],
     ]],
@@ -110,7 +113,7 @@
     const select=byId('page');
     if(select.selectedIndex!==index){select.selectedIndex=index;select.dispatchEvent(new Event('change',{bubbles:true}));}
   }
-  const chartSpecific=new Set(['history','depth','builds','risk','ruler','rect','level','profile','clusters','accounts','fy','fyDualV23','analysis']);
+  const chartSpecific=new Set(['history','depth','builds','risk','ruler','rect','level','profile','clusters','accounts','fy','fyDualV23','clusterPartiesV24','clusterFlowV24','clusterOTCV24','analysis']);
   function ready() {
     if(typeof bars!=='undefined' && bars.length) return true;
     if(typeof notify==='function')notify('Сначала загрузи бары для выбранного контракта.');
