@@ -26,6 +26,7 @@
       ['profile','profileBtn','Профиль ОИ','Открытый интерес внутри выделения','профиль oi open interest диапазон'],
     ]],
     ['Кластеры', [
+      ['m5CompareV22','m5compare-palette','ΔОИ и ФИЗ/ЮР за 5 минут','Сделки по ценам и изменения позиций семейства в одном M5','moex algopack лента ои м5 физ юр кластеры'],
       ['clusterSearchV11','si-search-v11-palette','Поиск кластеров','Поиск M5 × цена в загруженных сделках','объем дельта ои физ юр поиск'],
       ['clusters','clusters','Кластеры','Метки объёма и изменения ОИ','дельта сделки footprint'],
       ['accounts','accounts','Счета','Количество участников по группам','счёт участники fiz yur'],
@@ -130,7 +131,7 @@
     if(b===launcher){e.preventDefault();e.stopImmediatePropagation();openPalette();return;}
     const key=b?.dataset.siTool;
     if(!key)return;
-    if(key!=='marginMapV14'&&!ready()){e.stopImmediatePropagation();return;}
+    if(key!=='marginMapV14'&&key!=='m5CompareV22'&&!ready()){e.stopImmediatePropagation();return;}
     if(chartSpecific.has(key)||(key==='cumulative'&&typeof window.siUpgradeActions?.cumulative==='function'))pageTo(0);
     if(runHook(key) || !legacyKeys.has(key)){
       e.stopImmediatePropagation();

@@ -126,7 +126,7 @@ ingestTicks=function(rows,replace=false,options={}){
 fetchTicks=async function(){
  const k=contract,n=++requestId;const r=await request('trades',k);
  if(k!==contract||n!==requestId||!online)return;
- ingestTicks(r.trades,false,{venue:true,continuous:true})
+ ingestTicks(r.trades,false,{venue:true,continuous:true});globalThis.siM5InspectorV22?.capture(k,r.trades)
 };
 const originalTape=tapeMenu;
 tapeMenu=function(){
