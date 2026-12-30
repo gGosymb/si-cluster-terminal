@@ -1,0 +1,39 @@
+/* v10 lower indicator dock only; never change the chart's canvas or toolbars. */
+.v10-ind{color:#d7e2ee;background:#141d29;display:flex;flex-flow:column nowrap;gap:3px;flex:1 0 auto;min-width:0;width:100%;height:100%;min-height:110px;padding:4px 0 3px;font:12px/1.26 system-ui,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+.v10-ind-controls,.v10-ind-details{display:flex;align-items:center;min-width:0;gap:8px;flex-wrap:wrap;padding:0 7px}
+.v10-ind select{max-width:100%;height:25px;padding-left:7px;padding-right:25px;font-size:12px;line-height:1;border:1px solid #405065;color:#e3edf8;background-color:#202d3e}
+.v10-ind-coverage{margin-left:auto;color:#a1b1c5;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.v10-ind-plot{position:relative;min-width:0;min-height:52px;flex:1 1 58px;isolation:isolate}
+.v10-ind canvas[data-v10-ind-plot]{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:pan-y;cursor:crosshair}
+.v10-ind canvas:focus-visible,.v10-ind select:focus-visible{outline:2px solid #7bbcf4;outline-offset:-2px}
+.v10-ind-marker{position:absolute;top:3px;bottom:15px;pointer-events:none;border-left:1px dashed #c0d0e0}
+.v10-ind-empty{position:absolute;left:8px;right:8px;top:40%;text-align:center;pointer-events:none;color:#b1bfce;font-size:12px}
+.v10-ind-details{justify-content:space-between;column-gap:12px;row-gap:2px;font-size:11px}
+.v10-ind-legend{display:flex;gap:8px;flex-wrap:wrap}
+.v10-ind-legend:empty{display:none}
+.v10-ind-legend span:before{content:"";display:inline-block;width:11px;border-top:2px solid var(--swatch);margin-right:4px;vertical-align:middle}
+.v10-ind-legend span.v10-ind-short:before{border-top-style:dashed}
+.v10-ind-legend{align-items:center}
+.v10-ind-legend button[data-gtc-line]{border:1px solid #53677c;background:#1a2939;color:#e3edf8;border-radius:4px;padding:1px 5px;height:20px;line-height:1;font-size:11px;cursor:pointer}
+.v10-ind-legend button[data-gtc-line]:before{content:"";display:inline-block;width:10px;border-top:2px solid var(--swatch);margin-right:4px;vertical-align:middle}
+.v10-ind-legend button[data-gtc-line][aria-pressed="false"]{opacity:.57;border-style:dashed}
+.v10-ind-legend button:focus-visible{outline:2px solid #a9ddff;outline-offset:1px}
+.v10-ind-legend span.gtc-dot:before{width:7px;height:7px;border:0;border-radius:50%;background:var(--swatch)}
+.v10-ind .gtc-unit{color:#b4c3d2;font-size:10px}
+.v10-ind .gtc-badge{color:#a6e2d7;background:#1a3538;border:1px solid #335c5d;border-radius:4px;padding:2px 6px;font-size:10px;white-space:nowrap}
+.v10-ind small[data-v12-gtc-origin]{color:#c3d3df;font-size:10px;padding:0 7px;overflow-wrap:anywhere}
+.v10-ind [data-v10-ind-readout]{color:#e1eaf5;overflow-wrap:anywhere;white-space:normal}
+.v10-ind #v10-ind-note{color:#a5b5c7;font-size:10px;padding:0 7px}
+.v10-ind-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+@media(max-width:700px){.v10-ind{gap:2px}.v10-ind-controls,.v10-ind-details{gap:4px 7px}.v10-ind-coverage{margin-left:0}}
+@media(prefers-reduced-motion:reduce){.v10-ind *{transition:none!important}}
+.v10-ind .v13-anchor{display:flex;align-items:end;gap:4px 8px;flex-wrap:wrap;margin:0;padding:2px 7px 4px;min-width:0}
+.v10-ind .v13-anchor[hidden],.v10-ind [data-v13-view][hidden]{display:none}
+.v13-anchor label{display:grid;gap:2px;max-width:100%;font-size:10px;color:#bccbdb}
+.v13-anchor input,.v13-anchor button{min-width:0;max-width:100%;height:26px;padding:2px 6px;font-size:12px;border:1px solid #43586b;border-radius:4px;background:#1a2939;color:#eef6fa}
+.v13-anchor [data-v13-price]{width:118px}
+.v13-anchor [data-v13-apply]{border-color:#5a9a91}
+.v13-anchor small{align-self:center;color:#ace4db;font-size:10px;overflow-wrap:anywhere}
+.v10-ind [data-v13-view]{max-width:min(100%,310px)}
+@media(max-width:700px){.v10-ind .v13-anchor{gap:4px}.v13-anchor input{max-width:min(100%,174px)}.v10-ind [data-v13-view]{max-width:100%}.v10-ind .v10-ind-coverage{white-space:normal}}
+@media(max-width:700px){.v10-ind select,.v13-anchor input,.v13-anchor button{min-height:30px}}

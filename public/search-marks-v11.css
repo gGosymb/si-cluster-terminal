@@ -1,0 +1,10 @@
+/* Dedicated, noninteractive plot layer except for jump/clear controls. */
+#v11-search-marker{position:absolute;overflow:hidden;pointer-events:none;z-index:2;isolation:isolate}
+#v11-search-marker-point{position:absolute;width:15px;height:15px;transform:translate(-50%,-50%);border:2px solid #ffdb77;border-radius:50%;box-shadow:0 0 0 2px #17202b,0 0 0 4px #f6cc5e66;background:#342c2055}
+#v11-search-marker-point::after{content:"";position:absolute;inset:4px;background:#fff0b0;border-radius:50%}
+#v11-search-marker-chip{position:absolute;display:flex;align-items:stretch;overflow:hidden;color:#ffe7a7;background:#2c271eea;border:1px solid #ac9255;border-radius:4px;box-shadow:0 1px 5px #0005;pointer-events:auto}
+#v11-search-marker-chip button{font:600 11px/1.1 system-ui,sans-serif;height:25px;padding:0 7px;border:0;border-radius:0;color:inherit;background:transparent;display:block}
+#v11-search-marker-chip button:hover,#v11-search-marker-chip button:focus-visible{background:#5a4729;color:#fff4d2}
+#v11-search-marker-label{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums!important}
+#v11-search-marker-clear{width:26px;flex-shrink:0;border-left:1px solid #806c45!important;font-size:17px!important}
+@media(pointer:coarse){#v11-search-marker-chip button{min-height:32px}#v11-search-marker-clear{width:34px}}

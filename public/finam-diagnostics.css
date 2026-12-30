@@ -1,0 +1,9 @@
+#finam-diagnostics{box-sizing:border-box;width:min(760px,calc(100vw - 24px));max-height:85dvh;margin:auto;padding:0;overflow:auto;background:#18202f;color:#dce7f1;border:1px solid #435069;border-radius:12px}
+#finam-diagnostics header{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;padding:13px 18px;background:#1f2939}
+#finam-diagnostics h2{margin:2px 0;font-size:21px}#finam-diagnostics header small{color:#6bdbc9;font-size:10px;font-weight:700;letter-spacing:.13em}
+#finam-diagnostics section{display:grid;gap:12px;padding:14px 18px;line-height:1.45}#finam-diagnostics p{margin:0}#finam-diagnostics .fd-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+#finam-diagnostics label{display:grid;gap:4px;color:#b9c9de}#finam-diagnostics select{width:100%;min-width:0}#finam-diagnostics .fd-actions{display:flex;gap:8px;flex-wrap:wrap}
+#finam-diagnostics [data-id=status]{font-weight:600;color:#f5d397}#finam-diagnostics .fd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px}
+#finam-diagnostics .fd-box{padding:10px 12px;border:1px solid #354258;background:#1b2637;border-radius:7px;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}#finam-diagnostics .fd-box h3{margin:0 0 6px;font-size:14px;color:#a6e2d6}
+#finam-diagnostics .fd-box p{font-size:13px;margin:2px 0}#finam-diagnostics [data-id=result]{display:grid;gap:8px}#finam-diagnostics details{border-top:1px solid #344157;padding-top:8px}
+#finam-diagnostics summary{cursor:pointer;color:#a5bfdc}#finam-diagnostics details p{font-size:13px;margin:8px 0}#finam-diagnostics::backdrop{background:#050a14a8}

@@ -1,0 +1,11 @@
+#finam-live-dialog{width:min(490px,calc(100vw - 20px));max-height:90dvh;overflow:auto}
+#finam-live-dialog .fl-body{padding:1rem;display:grid;gap:.65rem;line-height:1.5;font-size:1rem}
+#finam-live-dialog .fl-body p{margin:0}
+#finam-live-dialog .fl-body label{color:#dce7f1;font-weight:600}
+#finam-live-dialog .fl-body input,#finam-live-dialog .fl-body select{width:100%;min-width:0;min-height:2.5rem;font:inherit}
+#finam-live-dialog .fl-sub,#finam-live-dialog details{color:#b6c4d5;font-size:.875rem}
+#finam-live-dialog .fl-actions{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+#finam-live-dialog button{min-height:2.5rem;white-space:normal}
+#finam-live-dialog #fl-state{border-left:3px solid #53c7b9;background:#17242d;padding:.65rem .8rem;color:#c9f4e9}
+#finam-live-dialog summary{cursor:pointer;padding:.25rem 0}#finam-live-dialog #fl-detail{white-space:pre-line;overflow-wrap:anywhere}
+@media(max-width:410px){#finam-live-dialog .fl-body{padding:.75rem}#finam-live-dialog .fl-actions{grid-template-columns:1fr}}

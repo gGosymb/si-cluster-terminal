@@ -1,0 +1,7 @@
+#v9-tools{display:flex;align-items:center;gap:6px;flex:none;min-height:37px;padding:4px 12px;background:#151d28;border-bottom:1px solid #354354;overflow-x:auto;scrollbar-width:thin}
+#v9-tools .v9-label{font:600 11px/1 ui-monospace,Consolas,monospace;color:#86d3cb;letter-spacing:.08em;padding:0 6px 0 0;white-space:nowrap}
+#v9-tools .v9-tool{height:27px;font-size:13px;border-color:#415565;color:#c7e4ea;background:#243744;white-space:nowrap}
+#v9-tools .v9-tool:first-of-type{background:#1b635c;color:#ecfffa;border-color:#3ba59a}
+#v9-tools .v9-tool:hover{background:#35556b;color:white}
+#v9-tools .v9-tool:focus-visible{outline:2px solid #a7f5e1;outline-offset:-3px}
+@media(max-width:600px){#v9-tools{padding:3px 6px;gap:4px}#v9-tools .v9-tool{font-size:12px;padding:0 6px}}

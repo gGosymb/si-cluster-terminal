@@ -1,0 +1,9 @@
+#iss-multi-dialog{width:min(660px,94vw);max-height:90dvh;overflow:auto}
+.im-body{padding:14px 18px;display:grid;gap:12px;line-height:1.45}
+.im-body p,.im-body h3{margin:0}.im-body label{display:grid;gap:5px;font-size:13px;color:#cad4e5;min-width:0}
+.im-form,.im-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.im-body select,.im-body input{width:100%;min-width:0}.im-actions{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.im-actions button{height:auto;min-height:32px;white-space:normal}
+.im-state{padding:10px 12px;border-left:3px solid #53c4aa;background:#1a2934;color:#d4ede7}
+.im-grid>div{display:grid;gap:3px;border:1px solid #3c5166;border-radius:6px;padding:8px 10px}.im-grid b{color:#8edbc9}.im-grid small,.im-small{font-size:12px;color:#aab8ca;overflow-wrap:anywhere}
+.im-body hr{width:100%;border:0;border-top:1px solid #3b5064}.im-body [data-i=info]:empty{display:none}
+@media(max-width:500px){.im-form{grid-template-columns:1fr}.im-body{padding:12px}}

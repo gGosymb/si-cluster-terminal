@@ -1,0 +1,44 @@
+/* Instrument rail: a compact, separate layer between connection and chart controls. */
+#market-workspaces{--mw-dim:#adbbd1;--mw-accent:#88e2cf;display:flex;align-items:stretch;gap:12px;flex:none;padding:6px 12px;background:#171e2b;border-block-end:1px solid #303b4e}
+.mw-contracts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;flex:1;min-width:0}
+.mw-contracts .mw-contract{display:grid;grid-template-columns:auto 1fr;align-content:center;justify-content:initial;align-items:center;gap:3px 8px;min-width:0;height:auto;min-height:44px;padding:5px 10px;text-align:left;background:#1f2735;color:#edf2f9;border:1px solid #364153;border-radius:6px}
+.mw-contract .mw-code{font:650 1rem/1.1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.01em}
+.mw-contract .mw-name{grid-column:1/-1;color:var(--mw-dim);font-size:.875rem;line-height:1.13}
+.mw-contract .mw-badge{justify-self:end;min-width:0;color:#aab8ca;font-size:.875rem;line-height:1.1}
+.mw-contract[data-availability="saved"] .mw-badge,.mw-contract[data-availability="memory"] .mw-badge,.mw-contract[data-availability="loaded"] .mw-badge{color:#a7d6ef}
+.mw-contract[aria-pressed="true"]{border-color:#5a9a91;background:#203536}
+.mw-contract[aria-pressed="true"] .mw-code{color:var(--mw-accent)}
+.mw-contract[aria-pressed="true"] .mw-badge{color:#bbddcf}
+.mw-contracts .mw-contract:hover{border-color:#6f94a4;background:#273747}
+.mw-contracts .mw-contract[aria-busy="true"]{cursor:progress}
+.mw-actions{display:flex;align-items:center;gap:5px}
+.mw-actions .mw-tool{height:34px;background:transparent;border-color:#38485b;color:#d4dfeb;padding:0 9px;font-size:1rem}
+.mw-tool svg{width:15px;height:15px;color:#99b7c8}
+.mw-actions .mw-tool:hover{background:#263449;border-color:#718598}
+#market-workspaces button:focus-visible{outline:2px solid #a7f5e1;outline-offset:-3px}
+.mw-sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:1050px){
+  #market-workspaces{gap:7px;padding:5px 8px}.mw-actions{flex-direction:column;justify-content:center;align-items:stretch;gap:2px}
+  .mw-actions .mw-tool{height:24px;padding:0 6px;justify-content:flex-start;font-size:.9rem}.mw-tool svg{width:13px;height:13px}
+}
+@media(max-width:770px){
+  #market-workspaces{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px}.mw-contracts{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+  .mw-contracts .mw-contract{min-height:40px;padding:4px 8px;gap:2px 6px}.mw-actions{gap:4px}.mw-actions .mw-tool{height:36px}
+}
+@media(max-width:535px){
+  #market-workspaces{grid-template-columns:minmax(0,1fr);gap:4px;padding:5px 6px}
+  .mw-actions{flex-direction:row;justify-content:flex-start;gap:5px}.mw-actions .mw-tool{height:26px;padding:0 8px}
+}
+@media(min-width:536px) and (max-height:520px){
+  .mw-contracts{grid-template-columns:repeat(4,minmax(0,1fr))}.mw-contract .mw-name{display:none}
+  .mw-contracts .mw-contract{display:flex;align-items:flex-start;flex-direction:column;justify-content:center;gap:3px}
+}
+
+/* Keep all v8 tools accessible without crushing chart instrument labels. */
+#market-workspaces .mw-actions{display:grid;grid-template-columns:repeat(4,max-content);gap:4px;align-content:center}
+#market-workspaces .mw-actions .mw-tool{height:30px;font-size:.875rem;justify-content:flex-start;padding:0 7px}
+@media(min-width:1051px) and (max-width:1450px){#market-workspaces .mw-actions{grid-template-columns:repeat(4,max-content)}.mw-contract .mw-badge{grid-column:1/-1;justify-self:start}}
+@media(min-width:771px) and (max-width:1050px){#market-workspaces .mw-actions{grid-template-columns:repeat(2,max-content)}.mw-contract .mw-badge{grid-column:1/-1;justify-self:start}}
+@media(max-width:770px){#market-workspaces{grid-template-columns:minmax(0,1fr)}#market-workspaces .mw-actions{display:flex;flex-flow:row wrap;justify-content:flex-start;align-items:center}}
+
+.mw-contract[data-availability="disk"] .mw-badge{color:#8fe0cc}

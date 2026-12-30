@@ -1,0 +1,22 @@
+/* Only the v10 Footprint controls and their existing matrix are styled. */
+#v10-visual-open{align-items:center;justify-content:center;white-space:nowrap;display:inline-flex;flex:0 0 auto;color:#c6e8df;border:1px solid #44695e;border-radius:6px;background:#1d302d;font:600 12px/1.1 system-ui,sans-serif;min-height:30px;height:30px;padding:0 9px;cursor:pointer}
+#v10-visual-open:hover{background:#28433d;border-color:#70a999}#v10-visual-open:focus-visible{outline:2px solid #9edaff;outline-offset:1px}
+#fp-pro .v10v-mirrored{display:none!important}
+#v10-visual{flex:none;padding:8px 10px 6px;border:1px solid #304658;border-radius:8px;background:#17242f;color:#d9e8ef}
+#v10-visual .v10v-controls{display:flex;align-items:center;gap:7px 12px;flex-wrap:wrap}
+#v10-visual .v10v-modes{display:inline-flex;max-width:100%;flex-wrap:wrap;gap:2px;padding:2px;background:#101b25;border:1px solid #304454;border-radius:6px}
+#v10-visual .v10v-modes button{min-width:0;padding:0 10px;min-height:28px;height:28px;line-height:1;font-size:12px;font-weight:580;border:1px solid transparent;border-radius:4px;background:none;color:#b8c9d8;white-space:nowrap}
+#v10-visual .v10v-modes button:hover{background:#263a49;color:white}#v10-visual .v10v-modes button[aria-checked=true]{background:#24483f;border-color:#599787;color:#d2f9e9}
+#v10-visual .v10v-field{display:inline-flex;gap:5px;align-items:center;color:#b7c8d6;font-size:12px;margin:0}
+#v10-visual .v10v-field select{min-height:28px;height:28px;padding:0 3px 0 6px;max-width:125px;font-size:12px}
+#v10-visual .v10v-caption{display:flex;align-items:baseline;gap:4px 12px;justify-content:space-between;flex-wrap:wrap;margin-top:5px;color:#b2c5d3;font-size:12px;line-height:1.35}
+#v10v-guide{min-width:0;font-size:12px}
+#v10v-guide[open]{width:100%}
+#v10v-guide summary{display:list-item;cursor:pointer;color:#a6e3d0}
+#v10v-guide p{max-width:960px;margin:5px 0;line-height:1.45;color:#c2d0db}
+#v10v-guide b{color:#eaf2f8}
+#fp-pro #fp-matrix[data-v10-heat=off] .fp-cell{background:transparent!important}
+#fp-pro #fp-matrix[data-v10-heat=soft] .fp-cell{background-image:linear-gradient(rgb(20 31 43 / 55%),rgb(20 31 43 / 55%))!important}
+@media(max-width:720px){#v10-visual{padding:5px 6px}#v10-visual .v10v-controls{gap:4px 8px}#v10-visual .v10v-modes button{padding:0 7px;min-height:30px;height:30px}#v10-visual .v10v-field select{height:30px}#v10-visual .v10v-caption{font-size:11px;gap:3px 8px}}
+@media(max-width:360px){#v10-visual .v10v-modes button{padding:0 5px}}
+@media(forced-colors:active){#v10-visual .v10v-modes button[aria-checked=true]{outline:2px solid Highlight;outline-offset:-2px}}

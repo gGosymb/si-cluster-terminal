@@ -1,0 +1,139 @@
+/* v10 interface chrome. Scope selectors carefully: v9 popovers, portable
+   dialogs, canvas drawing, and the alternative pages keep their own styles. */
+body.v10-workspace{
+  --v10-bg:#141b27;--v10-panel:#192331;--v10-line:#334353;--v10-muted:#a2b3c5;
+  --v10-teal:#83e1ca;--v10-ink:#e3edf6;
+  background:#131722;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+body.v10-workspace>header{flex:0 0 auto;min-height:42px;padding:5px 12px;gap:8px;flex-wrap:nowrap;border-bottom:1px solid var(--v10-line);background:#141c28}
+body.v10-workspace>header strong{gap:7px;padding:0 8px 0 0}
+body.v10-workspace>header .logo{width:20px;height:24px}
+.v10-brand{color:#f0f6fa;font:650 16px/1 system-ui,sans-serif;letter-spacing:-.04em}
+.v10-edition{font:650 9px/1.1 ui-monospace,Consolas,monospace;color:#96daca;letter-spacing:.02em;border:1px solid #33594f;padding:3px 4px;border-radius:4px}
+body.v10-workspace>header .dates{order:initial;flex:0 1 auto;min-width:0;gap:5px}
+body.v10-workspace>header input,body.v10-workspace>header select,body.v10-workspace>header button{height:28px;font-size:12px}
+body.v10-workspace>header #page{width:100px}
+body.v10-workspace>header input[type=date]{width:119px}
+body.v10-workspace>header #archive{min-width:0;max-width:22vw;overflow:hidden}
+body.v10-workspace>header #archive #source{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis}
+body.v10-workspace>header #archive #count{flex:none}
+body.v10-workspace>footer{background:#151d29;min-height:24px;padding-block:3px}
+#v10-workbar{display:flex;align-items:stretch;flex:none;min-width:0;gap:10px;padding:0 8px 0 6px;background:#1a2532;border-bottom:1px solid #364451;position:relative;z-index:3}
+#v10-workbar #market-workspaces{flex:1 1 36%;min-width:0;display:block;padding:0;border:0;background:transparent}
+#v10-workbar .mw-contracts{display:flex;align-items:stretch;min-height:43px;gap:0;overflow-x:auto;scrollbar-width:none}
+#v10-workbar .mw-contracts .mw-contract{position:relative;min-width:68px;flex:1 1 0;max-width:139px;min-height:0;display:flex;flex-flow:column nowrap;justify-content:center;align-items:flex-start;gap:2px;padding:4px 8px 5px;border:0;border-radius:0;background:transparent}
+#v10-workbar .mw-contracts .mw-contract+.mw-contract::before{content:"";position:absolute;inset:10px auto 10px 0;width:1px;background:#344250}
+#v10-workbar .mw-contract .mw-name{display:none}
+#v10-workbar .mw-contract .mw-code{font:650 12px/1.12 ui-monospace,Consolas,monospace;color:#d4dfeb}
+#v10-workbar .mw-contract .mw-badge{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a6b6c5;font:500 10px/1.18 system-ui,sans-serif}
+#v10-workbar .mw-contracts .mw-contract:hover{background:#233441}
+#v10-workbar .mw-contracts .mw-contract[aria-pressed=true]{background:#203939}
+#v10-workbar .mw-contracts .mw-contract[aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 0;height:2px;background:#67d8b8}
+#v10-workbar .mw-contracts .mw-contract[aria-pressed=true] .mw-code{color:#a7f0d9}
+.v10-actions{display:flex;align-items:center;justify-content:flex-end;min-width:0;gap:3px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#506271 transparent}
+.v10-cmd{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;min-height:28px;height:28px;font:550 12px/1.15 system-ui,sans-serif;color:#c3d0de;padding:0 7px;background:transparent;border:1px solid transparent;border-radius:5px}
+.v10-cmd svg{width:15px;height:15px;flex:none;stroke-width:1.55}
+.v10-cmd:hover{background:#2b3948;border-color:#485c6b;color:#f0f6fa}
+.v10-cmd[aria-pressed=true],.v10-cmd[aria-expanded=true]{background:#213d3d;color:#a5ebd8;border-color:#3a645b}
+#v10-palette{border-color:#3c5861;color:#d5eee8}
+#v10-fullscreen{width:30px}
+#v10-workbar button:focus-visible,#v10-tool-shelf button:focus-visible,.v10-dock-head button:focus-visible{outline:2px solid #99e5d1;outline-offset:-2px}
+#v10-tool-shelf{position:absolute;right:7px;top:var(--v10-bar-bottom,84px);z-index:7;display:grid;gap:11px;width:min(670px,calc(100vw - 14px));max-height:calc(100dvh - var(--v10-bar-bottom,84px) - 12px);overflow:auto;padding:13px 15px 9px;overscroll-behavior:contain;color:var(--v10-ink);border:1px solid #44546a;border-radius:0 0 10px 10px;background:#1a2534;box-shadow:0 15px 38px #05091280}
+#v10-tool-shelf .v10-toolset h3{margin:0 0 5px;font:600 11px/1.3 system-ui,sans-serif;color:#b0c1d2;letter-spacing:.025em}
+#v10-tool-shelf #tools,#v10-tool-shelf .mw-actions,#v10-tool-shelf #v9-tools{display:flex;flex-flow:row wrap;justify-content:flex-start;align-items:center;gap:4px;margin:0;padding:0;background:transparent;border:0;min-height:0;overflow:visible}
+#v10-tool-shelf #tools #more{display:none}
+#v10-tool-shelf #tools>button,#v10-tool-shelf .mw-tool,#v10-tool-shelf .v9-tool{height:29px;font:500 12px/1.15 system-ui,sans-serif;padding:0 8px;border:1px solid #3b5064;background:#223241;border-radius:5px;white-space:nowrap}
+#v10-tool-shelf #tools>button.active{background:#1b3c3b;color:#99e2cc;border-color:#486e62}
+#v10-tool-shelf #tools>button::after{display:none}
+#v10-tool-shelf #tools hr{display:none}
+#v10-tool-shelf .v10-shelf-close{justify-self:end;font-size:12px;background:none;border-color:transparent;color:#a7bcca}
+#v10-shell{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-width:0;min-height:0;flex:1 1 0%;position:relative;isolation:isolate}
+#v10-shell.v10-right-open{grid-template-columns:minmax(0,1fr) 6px clamp(268px,var(--v10-right-pct,22%),45%)}
+#v10-chart-column{display:flex;flex-direction:column;grid-column:1;grid-row:1;min-width:0;min-height:0;position:relative}
+#v10-chart-column>main{flex:1 1 0%;min-width:0;min-height:0}
+#v10-compare-dock{flex:0 1 clamp(116px,23%,290px);min-height:0;min-width:0;overflow:auto;background:var(--v10-panel);border-top:1px solid var(--v10-line)}
+#v10-right-frame{grid-column:3;grid-row:1}
+#v10-right-split{grid-column:2;grid-row:1;cursor:col-resize}
+#v10-bottom-split{height:6px;flex:0 0 6px;cursor:row-resize}
+#v10-bottom-frame{flex:0 1 clamp(100px,var(--v10-bottom-pct,28%),48%)}
+.v10-dock-frame{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--v10-panel);color:var(--v10-ink)}
+.v10-dock-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px;padding:2px 6px 2px 12px;flex:0 0 auto;border-bottom:1px solid #344456;background:#1d2938}
+.v10-dock-head h2{margin:0;font:620 12px/1.25 system-ui,sans-serif;letter-spacing:.01em;color:#dce8f3}
+.v10-dock-head .v10-cmd{height:24px;min-height:24px;width:25px;padding:0;color:#a5b7c9}
+.v10-dock-head .v10-cmd svg{width:13px;height:13px}
+.v10-dock-body{flex:1 1 0%;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:#42586b transparent;scrollbar-width:thin;position:relative}
+.v10-split{background:#263444;position:relative;z-index:1;touch-action:none;user-select:none;outline:none}
+.v10-split::after{content:"";position:absolute;inset:0;background:#73ceb4;opacity:0}
+.v10-split:hover::after,.v10-split:focus-visible::after{opacity:.7}
+.v10-split:focus-visible{outline:2px solid #b1f5df;outline-offset:-2px}
+body.v10-resizing{user-select:none}
+body.v10-workspace.other #v10-shell{display:none}
+body.v10-focus>header,body.v10-focus>footer{display:none!important}
+body.v10-focus #v10-workbar{min-height:34px;justify-content:flex-end}
+body.v10-workspace aside{z-index:9}
+@media(min-width:1051px) and (max-width:1230px){#v10-workbar{gap:4px}.v10-actions{gap:1px}.v10-cmd{padding:0 5px}#v10-workbar .mw-contracts .mw-contract{min-width:58px}}
+@media(max-width:1050px){
+  body.v10-workspace>header{padding-inline:7px;gap:5px}
+  body.v10-workspace>header .v10-edition{display:none}
+  body.v10-workspace>header #archive{max-width:18vw}
+  body.v10-workspace>header #archive #count{display:none}
+  #v10-workbar{gap:4px;padding-right:4px}
+  .v10-actions{gap:2px}.v10-cmd{padding:0 6px}
+  #v10-tools-toggle .v10-cmd-label,#v10-fullscreen .v10-cmd-label{display:none}
+}
+@media(min-width:761px) and (max-width:900px){
+  body.v10-workspace>header .v10-brand{display:none}
+  #v10-workbar .mw-contracts .mw-contract{min-width:59px}
+  #v10-workbar #v10-compare-toggle .v10-cmd-label{display:none}
+}
+@media(max-width:760px){
+  body.v10-workspace>header{min-height:0;flex-wrap:wrap;row-gap:4px;padding:4px 6px}
+  body.v10-workspace>header .dates{order:3;flex:1 0 100%;gap:3px;overflow:auto}
+  body.v10-workspace>header .dates>*{flex:none}
+  body.v10-workspace>header .dates #ticker{width:auto;min-width:60px;font-size:11px}
+  body.v10-workspace>header .dates #tf{width:auto;min-width:40px}
+  body.v10-workspace>header .dates input[type=date]{flex:1 1 0;width:0;min-width:74px;padding:0 2px}
+  body.v10-workspace>header .dates span{display:none}
+  body.v10-workspace>header #page{width:84px}
+  body.v10-workspace>header .v10-brand{font-size:14px}
+  body.v10-workspace>header .logo{width:16px;height:21px}
+  body.v10-workspace>header strong{gap:4px;padding-right:2px}
+  body.v10-workspace>header #archive{max-width:24vw;padding-inline:3px}
+  body.v10-workspace>header #connect{margin-left:auto}
+  #v10-workbar{flex-wrap:wrap;gap:0;padding:0 4px;position:relative}
+  #v10-workbar #market-workspaces{flex:1 0 100%}
+  #v10-workbar .mw-contracts{min-height:34px}
+  #v10-workbar .mw-contracts .mw-contract{max-width:none;min-width:0;align-items:center;padding:2px 4px;min-height:34px}
+  #v10-workbar .mw-contract .mw-code{font-size:11px}
+  #v10-workbar .mw-contract .mw-badge{font-size:9px}
+  .v10-actions{min-height:34px;flex:1 0 100%;justify-content:flex-start;gap:4px;overflow-x:auto;scrollbar-width:none;border-top:1px solid #2d3d4c}
+  .v10-actions>*{flex-shrink:0}
+  .v10-actions .v10-cmd{padding:0 6px;min-height:29px}
+  .v10-actions .v10-cmd:not(#v10-palette) .v10-cmd-label{display:none}
+  #v10-workbar .v10-actions .v10-cmd svg{width:16px;height:16px}
+  #v10-shell.v10-right-open{grid-template-columns:minmax(0,1fr)}
+  .v10-phone .v10-dock-frame{position:absolute;z-index:3;border:1px solid #495d70;box-shadow:0 4px 30px #030811b8}
+  .v10-phone #v10-right-frame{inset:0 0 0 auto;width:min(355px,94%);border-right:none}
+  .v10-phone #v10-bottom-frame{inset:auto 0 0 0;max-height:80%;height:min(55dvh,380px);border-bottom:none}
+  .v10-phone .v10-dock-head{min-height:34px}
+  .v10-phone .v10-dock-head .v10-cmd{height:30px;min-height:30px;width:34px}
+  #v10-compare-dock{flex-basis:clamp(99px,24%,175px)}
+  #v10-tool-shelf{right:4px;width:calc(100vw - 8px);padding:10px}
+  body.v10-workspace footer{gap:5px}
+}
+@media(max-height:490px) and (min-width:761px){
+  #v10-compare-dock{flex-basis:26%}
+  #v10-bottom-frame{flex-basis:clamp(67px,var(--v10-bottom-pct),40%)}
+  #v10-workbar .mw-contracts{min-height:31px}
+  #v10-workbar .mw-contracts .mw-contract{padding-block:1px}
+  body.v10-workspace>header{min-height:32px;padding-block:2px}
+}
+@media(max-height:490px) and (max-width:760px){
+  #v10-workbar{flex-wrap:nowrap}
+  #v10-workbar #market-workspaces{flex:1 1 42%}
+  #v10-workbar .mw-contract .mw-badge{display:none}
+  .v10-actions{flex:1 1 58%;border:0}
+  body.v10-workspace>header .dates{order:initial;flex:1 1 auto}
+  body.v10-workspace>header .dates input{max-width:81px}
+  body.v10-workspace>header .v10-brand,body.v10-workspace>header #archive{display:none}
+}

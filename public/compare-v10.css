@@ -1,0 +1,17 @@
+/* This pane shares the primary chart's column; its Y axis remains independent. */
+#v10-compare-dock:not([hidden]){display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--v10-bg,#121a26);color:#e6edf7;border-top:1px solid #354258;box-sizing:border-box}
+#v10-compare-dock[hidden],#v10-compare-dock [hidden],.v10-c-guide[hidden]{display:none!important}
+#v10-compare-dock .v10-c-head{display:flex;align-items:center;gap:6px;min-height:30px;padding:3px 7px;flex:none;box-sizing:border-box}
+#v10-compare-dock .v10-c-head strong{font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.025em;color:#9ebde1}
+#v10-compare-dock .v10-c-head label{display:flex;min-width:0}
+#v10-compare-dock select,#v10-compare-dock button{box-sizing:border-box;background:#1a2535;border:1px solid #384b61;border-radius:4px;padding:2px 6px;font:12px/1.2 system-ui,sans-serif;color:#d9e8fb;min-height:24px;min-width:0;max-width:175px}
+#v10-compare-dock button:hover,#v10-compare-dock select:hover{border-color:#77a7ca}
+#v10-c-readout{font:11px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#cee2fa;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#v10-compare-dock .v10-c-box{position:relative;min-width:0;min-height:45px;flex:1}
+#v10-c-chart{display:block;width:100%;height:100%;position:absolute;inset:0;outline-offset:-2px;touch-action:pan-y;cursor:crosshair}
+#v10-c-empty{pointer-events:none;position:absolute;inset:0 10px 12px;display:grid;place-items:center;text-align:center;padding:0 6px;font:12px/1.35 system-ui,sans-serif;color:#b8c5d8}
+#v10-c-meta{font:10.5px/1.4 system-ui,sans-serif;color:#9aadc6;padding:1px 7px 3px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:none}
+.v10-c-guide{position:absolute;inset-block:0 24px;pointer-events:none;border-left:1px dashed #bbd0ea;z-index:2}
+.v10-c-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:720px){#v10-compare-dock .v10-c-head{gap:4px;padding:2px 4px;flex-wrap:wrap}#v10-compare-dock .v10-c-head strong{display:none}#v10-compare-dock select{font-size:11px;max-width:135px}#v10-c-readout{font-size:10px}#v10-c-meta{max-height:30px;white-space:normal;overflow:auto}}
+

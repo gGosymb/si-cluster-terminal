@@ -1,0 +1,8 @@
+#futoi-layer-dialog{width:min(580px,94vw);max-height:88dvh;overflow:auto}
+.fyl-body{padding:14px 18px 18px;display:grid;gap:11px;line-height:1.45}
+.fyl-body p,.fyl-body label{margin:0}.fyl-body label{font-weight:600}
+.fyl-body small{color:#b4c2d3;font-size:12px}.fyl-body input{width:100%;box-sizing:border-box}
+.fyl-actions{display:flex;flex-wrap:wrap;gap:7px}.fyl-actions button{height:auto;min-height:34px}
+.fyl-state{padding:9px 11px;background:#1f303e;border-left:3px solid #6fadc3;overflow-wrap:anywhere}
+.fyl-state[data-phase="error"],.fyl-state[data-phase="stale"],.fyl-state[data-phase="unavailable"]{border-color:#e4b16b}
+@media(max-width:500px){.fyl-body{padding:10px 12px}.fyl-actions button{flex:1 1 32%}}

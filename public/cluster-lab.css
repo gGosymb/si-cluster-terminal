@@ -1,0 +1,53 @@
+/* Execution profile dialog. Namespace every selector; no main-chart CSS changes. */
+#cluster-lab {width:min(1060px,96vw);max-width:96vw;max-height:92dvh;border:1px solid #39475d;border-radius:12px;background:#17202e;color:#e3eaf5;padding:0;overflow:auto;box-shadow:0 24px 70px #03081680}
+#cluster-lab .cl-head {display:flex;align-items:center;justify-content:space-between;padding:18px 22px 14px;border-bottom:1px solid #354153;background:#1a2535}
+#cluster-lab h2 {font-size:clamp(21px,3vw,28px);margin:4px 0 0;letter-spacing:-.03em}
+#cluster-lab #cl-symbol {color:#b4c3db;font-weight:500;letter-spacing:normal}
+#cluster-lab .cl-kicker {color:#8ed8cc;font-size:10px;font-weight:700;letter-spacing:.14em}
+#cluster-lab .cl-body {padding:16px 22px 20px}
+#cluster-lab .cl-source,#cluster-lab .cl-tools,#cluster-lab #cl-times,#cluster-lab .cl-key,#cluster-lab .cl-pager {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#cluster-lab .cl-source {justify-content:space-between;align-items:flex-start}
+#cluster-lab #cl-origin {font-weight:600;overflow-wrap:anywhere}
+#cluster-lab #cl-scope,#cluster-lab #cl-hint,#cluster-lab .cl-key,#cluster-lab .cl-pager,#cluster-lab .cl-method {color:#acbbd0;font-size:13px;line-height:1.55}
+#cluster-lab #cl-scope {margin:3px 0}
+#cluster-lab .cl-tools {align-items:end;margin:16px 0 10px;padding:12px;border:1px solid #364253;border-radius:8px;background:#1a2636}
+#cluster-lab .cl-tools label {display:grid;gap:4px;color:#b8c5d8;font-size:12px}
+#cluster-lab button,#cluster-lab select,#cluster-lab input {min-height:34px;background-color:#202f43;color:#e8effb;border-color:#485970}
+#cluster-lab button:hover {background:#314561}
+#cluster-lab button:focus-visible,#cluster-lab select:focus-visible,#cluster-lab input:focus-visible,#cluster-lab summary:focus-visible,#cluster-lab .cl-scroll:focus-visible {outline:2px solid #7fdccd;outline-offset:2px}
+#cluster-lab button:disabled {cursor:default}
+#cluster-lab #cl-close {font-size:22px;line-height:1;padding:0 10px}
+#cluster-lab .cl-empty {padding:22px 16px;margin:12px 0;border:1px dashed #465770;border-radius:8px}
+#cluster-lab .cl-empty h3 {margin:0 0 8px;font-size:18px;color:#f0f5ff}
+#cluster-lab .cl-empty button {margin-top:10px}
+#cluster-lab .cl-stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#cluster-lab .cl-stat {display:grid;align-content:start;gap:5px;border:1px solid #374456;background:#1e2b3d;padding:11px 12px;border-radius:7px;min-width:0}
+#cluster-lab .cl-stat b {font-size:clamp(15px,2.4vw,20px);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#cluster-lab .cl-stat small {color:#b3c2d7;line-height:1.3}
+#cluster-lab .cl-key {margin:12px 0 6px}
+#cluster-lab .cl-up {color:#78decd}
+#cluster-lab .cl-down {color:#ffa3a7}
+#cluster-lab .cl-scroll {max-height:clamp(160px,42dvh,480px);overflow:auto;border:1px solid #38445a;border-radius:7px}
+#cluster-lab table {border-collapse:separate;border-spacing:0;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+#cluster-lab td,#cluster-lab th {text-align:right;padding:7px 9px;border-bottom:1px solid #334051;white-space:nowrap;line-height:1.3;background:#1a2635}
+#cluster-lab tbody tr:nth-child(even)>* {background:#1d2a3a}
+#cluster-lab thead th {position:sticky;top:0;z-index:1;background:#253349;font-size:12px;color:#c5d2e7}
+#cluster-lab th:first-child {position:sticky;left:0;text-align:left}
+#cluster-lab thead th:first-child {z-index:2}
+#cluster-lab .cl-bar {display:grid;gap:2px;width:100%;min-width:64px}
+#cluster-lab .cl-bar i {display:block;height:4px;border-radius:2px}
+#cluster-lab .cl-bar-up {background:#63cbb8}
+#cluster-lab .cl-bar-down {background:#e38994}
+#cluster-lab .cl-tag {font-size:9px;vertical-align:1px;margin-left:4px;border-radius:3px;background:#4f4831;color:#ffe1a3;padding:1px 3px}
+#cluster-lab .cl-tag.cl-va {background:#2c3b52;color:#adbfdd}
+#cluster-lab .cl-pager {justify-content:flex-end;margin-top:8px}
+#cluster-lab .cl-method {margin-top:14px;border-top:1px solid #374356;padding-top:10px}
+#cluster-lab .cl-method summary {cursor:pointer;color:#d0ddee}
+#cluster-lab .cl-method p {margin:8px 0 0;max-width:95ch}
+#cluster-lab [hidden] {display:none!important}
+@media (max-width:720px) {#cluster-lab .cl-head,#cluster-lab .cl-body{padding:12px}#cluster-lab .cl-stats{grid-template-columns:repeat(2,minmax(0,1fr))}#cluster-lab .cl-tools{gap:8px;padding:9px}#cluster-lab .cl-tools select{max-width:100%}#cluster-lab .cl-source{gap:5px}}
+
+#cluster-lab #cl-mode-note {margin:8px 0;color:#b8c5d8;font-size:13px;line-height:1.55}
+#cluster-lab #cl-mode-note.cl-estimate-note {color:#ffd69a;border:1px solid #80613d;border-left:3px solid #e8ad61;border-radius:6px;padding:8px 10px;background:#302a23}
+#cluster-lab #cl-mode {max-width:min(330px,78vw)}
+#cluster-lab #cl-csv {margin-right:auto}
