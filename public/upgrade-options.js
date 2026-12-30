@@ -221,7 +221,135 @@
     return {groups,atm,atmIV,net,flip,scan,...shape};
   }
 
-  const model={stampMS,closeMS,cadence,underlying,series,choose,scenario,visibleHedge,fromCSV,totals,summaryOpt,riskShape,snapSpot,boardRows,boardCatalog,strikeBoard,boardSummary,dayChange,pcrHistory,sideChange,blackPrice,midpointIV,ivGex,equalDistanceSkew};
+
+  // Private browser-origin storage for user-supplied/received options snapshots.
+  // SHA-256 catches damaged records; it is not exchange authentication.
+  const OPTION_ARCHIVE_SCHEMA='si-options-history-v25.1';
+  const OPTION_ARCHIVE_DB='SiClusterOptionsArchiveV25',OPTION_ARCHIVE_STORE='snapshots';
+  const archiveLimits=Object.freeze({count:240,bytes:48*1024*1024,snapshotBytes:2_500_000,rows:5000,bundleBytes:55*1024*1024});
+  const plain=x=>x!==null&&typeof x==='object'&&Object.getPrototypeOf(x)===Object.prototype;
+  const underOK=s=>typeof s==='string'&&(/^(?:Si|CR|RI)[FGHJKMNQUVXZ][0-9]$/.test(s)||['CNYRUBF','USDRUBF'].includes(s));
+  const okOptional=(v,test)=>v==null||test(v);
+  const numberOpt=v=>typeof v==='number'&&Number.isFinite(v);
+  const strOpt=v=>typeof v==='string'&&v.length<=120&&!/[\x00-\x1f]/.test(v);
+  const snapFields=new Set(['under','at','spot','spotAt','spotKind','source','rows']);
+  const rowFields=new Set(['id','date','call','k','oi','volume','iv','theory','last','bid','ask','delta','seriesType','seriesCode']);
+  function validArchiveSnapshot(s,limits=archiveLimits,now=Date.now()){
+    if(!plain(s)||Object.keys(s).some(k=>!snapFields.has(k))||!underOK(s.under)||typeof s.at!=='string'||!Number.isFinite(stampMS(s.at))||stampMS(s.at)>now||
+       !okOptional(s.spot,numberOpt)||!okOptional(s.spotAt,v=>typeof v==='string'&&Number.isFinite(stampMS(v)))||!okOptional(s.spotKind,strOpt)||!okOptional(s.source,strOpt)||
+       !Array.isArray(s.rows)||!s.rows.length||s.rows.length>limits.rows)return false;
+    const ids=new Map();
+    for(const r of s.rows){if(!plain(r)||Object.keys(r).some(k=>!rowFields.has(k))||!cleanRow(r)||/[\x00-\x1f]/.test(r.id)||
+        !['oi','volume','iv','theory','last','bid','ask','delta'].every(k=>okOptional(r[k],numberOpt))||!okOptional(r.seriesType,strOpt)||!okOptional(r.seriesCode,strOpt))return false;
+      const signature=JSON.stringify(r);if(ids.has(r.id)&&ids.get(r.id)!==signature)return false;ids.set(r.id,signature);}
+    return true;
+  }
+  const bytesOf=s=>new TextEncoder().encode(s).length;
+  async function digest(text,cryptoImpl){
+    if(!cryptoImpl?.subtle?.digest)throw Error('Проверка SHA-256 недоступна в этом браузере.');
+    const bytes=await cryptoImpl.subtle.digest('SHA-256',new TextEncoder().encode(text));
+    return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  }
+  const recordFields=['key','under','ms','bytes','sha256','payload'];
+  function recordMeta(r,limits=archiveLimits){
+    return plain(r)&&Object.keys(r).length===recordFields.length&&Object.keys(r).every(k=>recordFields.includes(k))&&underOK(r.under)&&
+      Number.isSafeInteger(r.ms)&&r.key===r.under+'|'+r.ms&&Number.isSafeInteger(r.bytes)&&r.bytes>0&&r.bytes<=limits.snapshotBytes&&
+      typeof r.payload==='string'&&r.payload.length<=limits.snapshotBytes&&bytesOf(r.payload)===r.bytes&&typeof r.sha256==='string'&&/^[0-9a-f]{64}$/.test(r.sha256);
+  }
+  async function packOptionSnapshot(s,{limits=archiveLimits,cryptoImpl=globalThis.crypto,now=Date.now()}={}){
+    if(!validArchiveSnapshot(s,limits,now))throw Error('Снимок не прошёл проверку формата, контракта, времени или строк.');
+    const payload=JSON.stringify(s),bytes=bytesOf(payload),ms=stampMS(s.at);
+    if(bytes>limits.snapshotBytes)throw Error('Один снимок превышает предел 2,5 МБ.');
+    return {key:s.under+'|'+ms,under:s.under,ms,bytes,sha256:await digest(payload,cryptoImpl),payload};
+  }
+  async function unpackOptionSnapshot(r,{limits=archiveLimits,cryptoImpl=globalThis.crypto,now=Date.now()}={}){
+    if(!recordMeta(r,limits)||await digest(r.payload,cryptoImpl)!==r.sha256)throw Error('Повреждённая запись архива (формат/контрольная сумма).');
+    const s=JSON.parse(r.payload);
+    if(!validArchiveSnapshot(s,limits,now)||s.under!==r.under||stampMS(s.at)!==r.ms)throw Error('Запись архива не подтвердила контракт и время.');
+    return s;
+  }
+  const sameRecord=(a,b)=>a.key===b.key&&a.sha256===b.sha256&&a.bytes===b.bytes&&a.payload===b.payload;
+  const storageError=(e)=>e?.name==='QuotaExceededError'?'Браузер исчерпал квоту IndexedDB. Ничего не удалено, операция отменена.':
+    e?.name==='AbortError'?'Транзакция локального архива прервана; ничего не сохранено.':'Локальный архив не доступен или повреждён; ничего не удалено.';
+  function createOptionsArchive({factory=globalThis.indexedDB,cryptoImpl=globalThis.crypto,limits=archiveLimits,dbName=OPTION_ARCHIVE_DB,clock=()=>Date.now()}={}){
+    let opening=null,db=null;
+    const opts=()=>({limits,cryptoImpl,now:clock()});
+    const open=()=>{
+      if(db)return Promise.resolve(db);if(opening)return opening;
+      opening=new Promise((resolve,reject)=>{
+        if(!factory?.open){reject(Error('IndexedDB недоступна. Старые снимки не удалены.'));return;}
+        let req,settled=false;
+        try{req=factory.open(dbName,1);}catch(e){reject(Error(storageError(e)));return;}
+        const fail=msg=>{if(!settled){settled=true;reject(Error(msg));}};
+        req.onupgradeneeded=e=>{try{if(e.oldVersion!==0)throw Error('unexpected schema');req.result.createObjectStore(OPTION_ARCHIVE_STORE,{keyPath:'key'});}catch{req.transaction?.abort();}};
+        req.onblocked=()=>fail('Архив занят другой вкладкой. Закройте её и попробуйте снова.');
+        req.onerror=()=>fail(storageError(req.error));
+        req.onsuccess=()=>{const d=req.result;if(settled){d.close();return;}
+          if(!d.objectStoreNames.contains(OPTION_ARCHIVE_STORE)){d.close();fail('Неизвестная схема локального архива.');return;}
+          settled=true;db=d;db.onversionchange=()=>{d.close();if(db===d)db=null;};resolve(d);
+        };
+      }).finally(()=>{opening=null;});return opening;
+    };
+    async function read(){
+      const d=await open(),res=await new Promise((resolve,reject)=>{
+        let tx,store,req;try{tx=d.transaction(OPTION_ARCHIVE_STORE,'readonly');store=tx.objectStore(OPTION_ARCHIVE_STORE);req=store.openCursor();}catch(e){reject(Error(storageError(e)));return;}
+        const good=[];let count=0,bytes=0,corrupt=0,why=null;
+        const stop=s=>{why=s;try{tx.abort();}catch{}};
+        tx.onabort=()=>reject(Error(why||storageError(tx.error)));tx.onerror=()=>{why=why||storageError(tx.error);};
+        tx.oncomplete=()=>resolve({good,count,bytes,corrupt});
+        req.onsuccess=()=>{const c=req.result;if(!c)return;
+          if(++count>limits.count){stop('Архив превышает предел числа снимков; частичный результат не показан.');return;}
+          const r=c.value;
+          if(!recordMeta(r,limits)||c.key!==r.key){corrupt++;c.continue();return;}
+          bytes+=r.bytes;if(bytes>limits.bytes){stop('Архив превышает предел объёма; частичный результат не показан.');return;}
+          good.push(r);c.continue();
+        };
+      });
+      const records=[],snapshots=[];let corrupt=res.corrupt;
+      for(const r of res.good){try{const s=await unpackOptionSnapshot(r,opts());records.push(r);snapshots.push(s);}catch{corrupt++;}}
+      snapshots.sort((a,b)=>stampMS(b.at)-stampMS(a.at));
+      return {records,snapshots,count:res.count,bytes:res.bytes,corrupt};
+    }
+    async function merge(records,{skipConflicts=false}={}){
+      if(!Array.isArray(records)||records.length>limits.count)throw Error('Слишком много снимков в одном переносе.');
+      const incoming=new Map(),bad=new Set();let duplicates=0,conflicts=0;
+      for(const r of records){await unpackOptionSnapshot(r,opts());if(bad.has(r.key))continue;
+        const p=incoming.get(r.key);if(p){if(sameRecord(p,r))duplicates++;else{if(!skipConflicts)throw Error('Противоречащие снимки одного момента; перенос отменён.');conflicts++;incoming.delete(r.key);bad.add(r.key);}}else incoming.set(r.key,r);}
+      const verified=await read();if(verified.corrupt)throw Error('Локальный архив содержит повреждённые записи. Запись заблокирована; можно выгрузить проверенные снимки, исходные данные сохранены.');
+      const verifiedRecords=new Map(verified.records.map(r=>[r.key,r])),d=await open();
+      return new Promise((resolve,reject)=>{
+        let tx,store,req;try{tx=d.transaction(OPTION_ARCHIVE_STORE,'readwrite');store=tx.objectStore(OPTION_ARCHIVE_STORE);req=store.openCursor();}catch(e){reject(Error(storageError(e)));return;}
+        let count=0,bytes=0,added=0,why=null;const stop=s=>{why=s;try{tx.abort();}catch{}};
+        tx.onabort=()=>reject(Error(why||storageError(tx.error)));tx.onerror=e=>{why=why||storageError(e.target?.error||tx.error);};
+        tx.oncomplete=()=>resolve({count,bytes,added,duplicates,conflicts});
+        req.onsuccess=()=>{const c=req.result;
+          if(c){const r=c.value;if(!recordMeta(r,limits)||c.key!==r.key){stop('Повреждённая запись архива. Запись запрещена; исходные данные сохранены.');return;}
+            const baseline=verifiedRecords.get(r.key);if(!baseline||!sameRecord(baseline,r)){stop('Архив изменился в другой вкладке. Обновите архив и повторите; ничего не сохранено.');return;}
+            if(++count>limits.count||(bytes+=r.bytes)>limits.bytes){stop('Архив превышает безопасные пределы. Запись запрещена.');return;}
+            const p=incoming.get(r.key);if(p){if(sameRecord(p,r)){duplicates++;incoming.delete(r.key);}else{if(!skipConflicts){stop('В архиве уже есть другой снимок этого контракта и времени. Ничего не заменено.');return;}conflicts++;incoming.delete(r.key);}}c.continue();return;
+          }
+          if(count!==verified.count){stop('Архив изменился в другой вкладке; ничего не сохранено.');return;}
+          const need=[...incoming.values()],extra=need.reduce((n,r)=>n+r.bytes,0);
+          if(count+need.length>limits.count||bytes+extra>limits.bytes){stop('Достигнут предел локальной истории (240 снимков или 48 МиБ). Ничего не удалено, перенос отменён.');return;}
+          try{for(const r of need)store.add(r);added=need.length;count+=added;bytes+=extra;}catch(e){stop(storageError(e));}
+        };
+      });
+    }
+    return Object.freeze({read,merge,pack:s=>packOptionSnapshot(s,opts()),unpack:r=>unpackOptionSnapshot(r,opts()),close:()=>{db?.close();db=null;}});
+  }
+  async function parseOptionBundle(text,archive,{limits=archiveLimits}={}){
+    if(typeof text!=='string'||text.length>limits.bundleBytes||bytesOf(text)>limits.bundleBytes)throw Error('JSON архива превышает предел файла.');
+    let data;try{data=JSON.parse(text);}catch{throw Error('Неверный JSON архива.');}
+    if(Array.isArray(data)){
+      if(data.length>limits.count)throw Error('Слишком много снимков в прежнем JSON.');
+      return Promise.all(data.map(s=>archive.pack(s)));
+    }
+    if(!plain(data)||Object.keys(data).some(k=>!['schema','records'].includes(k))||data.schema!==OPTION_ARCHIVE_SCHEMA||!Array.isArray(data.records)||data.records.length>limits.count)throw Error('Неизвестная схема JSON архива.');
+    const records=[];for(const r of data.records){if(!plain(r)||Object.keys(r).some(k=>!['key','under','ms','bytes','sha256','snapshot'].includes(k))||Object.keys(r).length!==6)throw Error('Неверная запись JSON архива.');const {snapshot,...meta}=r,packed={...meta,payload:JSON.stringify(snapshot)};await archive.unpack(packed);records.push(packed);}return records;
+  }
+  function exportOptionBundle(records){return JSON.stringify({schema:OPTION_ARCHIVE_SCHEMA,records:records.map(({payload,...meta})=>({...meta,snapshot:JSON.parse(payload)}))});}
+
+  const model={stampMS,closeMS,cadence,underlying,series,choose,scenario,visibleHedge,fromCSV,totals,summaryOpt,riskShape,snapSpot,boardRows,boardCatalog,strikeBoard,boardSummary,dayChange,pcrHistory,sideChange,blackPrice,midpointIV,ivGex,equalDistanceSkew,archiveLimits,validArchiveSnapshot,packOptionSnapshot,unpackOptionSnapshot,createOptionsArchive,parseOptionBundle,exportOptionBundle};
   if(typeof document==='undefined'){globalThis.siOptionModel=model;return;}
   const oldRows=optionRows,oldBoard=optionView,oldOverlays=overlays,oldAll=allTools;
   optionRows=function(sec,market,base){
@@ -300,13 +428,6 @@
     return [['ОИ, всего',oi],['PCR · ОИ',call>0&&put!==null?put/call:null],['PCR · объём',vc>0&&vp!==null?vp/vc:null],['ATM',atm],['Max Pain',pain],['До эксп., дн.',Number.isFinite(closeMS(ex)-stampMS(at))?Math.max(0,(closeMS(ex)-stampMS(at))/86400000):null]];
   }
   let boardFilter='all',historyOpen=false,hStrike=null;
-  function customImport(fileEl){fileEl.onchange=async e=>{try{const f=e.target.files?.[0],k=contract;if(!f)return;
-    const {rows,at,spot}=fromCSV(await f.text(),k);if(k!==contract)return;
-    let data=optionRows(rows,rows,k.slice(0,2));if(!data.length)throw Error('Нет подходящих опционных строк.');
-    const ts=at||new Date(Date.now()+10800000).toISOString().slice(0,19).replace('T',' '),bar=bars.findLast(b=>stampMS(b.t)<=stampMS(ts));
-    const snap={under:k,at:ts,spot:spot??bar?.p??null,spotAt:spot!=null?ts:bar?.t||null,rows:data};
-    snapshots=[snap,...snapshots.filter(s=>s.under!==k||s.at!==ts)].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,12);storeLocal('options',snapshots);selection=snapshots.filter(s=>s.under===k).indexOf(snap);if(selection<0)throw Error('Снимок старше 12 уже сохранённых.');expiry='';optionView();
-  }catch(e){let out=id('optStatus');if(out)out.textContent=e.message;}};}
   function visualHistory(a,selected){
     const traces=a.map(s=>({s,rows:s.rows.filter(r=>r.date===expiry)})).filter(x=>x.rows.length).sort((a,b)=>a.s.at.localeCompare(b.s.at));
     const strikes=[...new Set(traces.flatMap(x=>x.rows.map(r=>r.k)))].sort((a,b)=>a-b);
@@ -347,22 +468,115 @@
   let boardContext={ticker:null,filter:'active',key:null,at:null,page:0};
   const sourceLabel=s=>s?.source==='MOEX'?'Снимок ответа MOEX':s?.source==='CSV'?'Пользовательский CSV':'Сохранённый снимок (источник не указан)';
   const nowStamp=()=>new Date(Date.now()+10800000).toISOString().slice(0,19).replace('T',' ');
-  const capSnapshots=60;
-  function persistSnapshot(data,k,at,spot,source){
+
+  // Legacy localStorage is read only. Copies require an explicit button press,
+  // and a different localhost port never has access to the previous origin.
+  let legacyProblem='',legacyRaw=[];
+  try{const raw=localStorage.getItem('si2.options');
+    if(raw===null)legacyRaw=Array.isArray(snapshots)?snapshots.slice():[];
+    else if(raw.length>archiveLimits.bundleBytes)legacyProblem='Прежний ключ слишком велик для безопасного чтения; не изменён.';
+    else{const parsed=JSON.parse(raw);if(!Array.isArray(parsed))legacyProblem='Прежний ключ не является массивом снимков; не изменён.';else legacyRaw=parsed;}
+  }catch{legacyProblem='Неверный формат или недоступен прежний ключ; он не изменён.';}
+
+  const legacyWithinLimit=legacyRaw.length<=archiveLimits.count;
+  let legacyVisible=legacyWithinLimit?legacyRaw.filter(s=>validArchiveSnapshot(s)):[];
+  let legacyPacked=[],legacyInvalid=legacyRaw.length-legacyVisible.length,legacyConflict=0,visibleConflicts=0,legacyHashFailed=0,legacyPrepared=false;
+  const archive=createOptionsArchive();
+  let archiveData={records:[],snapshots:[],count:0,bytes:0,corrupt:0},archiveReady=false,archiveBusy=false,archiveMessage='',archiveTask=null,pendingUnsaved=null;
+  function mixArchive(){
+    const all=[...archiveData.snapshots,...legacyVisible],seen=new Map(),mixed=[];
+    for(const s of all){const key=s.under+'|'+stampMS(s.at),value=JSON.stringify(s);
+      // Do not conceal a conflicting legacy observation by replacing it;
+      // boardCatalog excludes conflicting timestamps until corrected data are
+      // separately supplied, while the old localStorage key is unchanged.
+      if(!seen.has(key))seen.set(key,new Set());const v=seen.get(key);if(!v.has(value)){v.add(value);mixed.push(s);}}
+    visibleConflicts=[...seen.values()].filter(s=>s.size>1).length;snapshots=mixed.sort((a,b)=>stampMS(b.at)-stampMS(a.at));
+  }
+  function statusArchive(){
+    const node=id('optArchiveStatus');if(!node)return;
+    const mb=(archiveData.bytes/1048576).toFixed(2),saved=archiveReady?'IndexedDB: '+archiveData.count+' / '+archiveLimits.count+' снимков, '+mb+' / 48 МиБ.':'IndexedDB пока не подтверждена.';
+    node.textContent=saved+' Старое хранилище этого адреса: '+legacyRaw.length+' (не изменено).'+(legacyProblem?' '+legacyProblem:'')+
+      (legacyInvalid?' Не прошли проверку старых снимков: '+legacyInvalid+'.':'')+(legacyHashFailed?' Не удалось упаковать прежние снимки: '+legacyHashFailed+'; они оставлены в прежнем хранилище.':'')+(archiveData.corrupt?' Повреждённых записей скрыто: '+archiveData.corrupt+'. Запись заблокирована; возможен экспорт проверенных снимков.':'')+
+      (visibleConflicts?' Конфликтующих моментов скрыто в доске: '+visibleConflicts+'.':'')+(legacyConflict?' Конфликтов при переносе: '+legacyConflict+'.':'')+(archiveMessage?' '+archiveMessage:'')+
+      ' Разные порты localhost — разные хранилища.';
+    const buttons={'optArchiveCopy':!archiveBusy&&archiveReady&&archiveData.corrupt===0&&legacyPrepared&&legacyPacked.length>0,
+      'optArchiveExport':!archiveBusy&&archiveReady&&archiveData.records.length>0,
+      'optLegacyExport':!archiveBusy&&legacyPrepared&&legacyPacked.length>0,
+      'optArchiveImport':!archiveBusy&&archiveReady&&archiveData.corrupt===0,
+      'optArchiveRefresh':!archiveBusy,
+      'optUnsavedExport':!archiveBusy&&!!pendingUnsaved};
+    for(const [k,v] of Object.entries(buttons)){const b=id(k);if(b)b.disabled=!v;}
+  }
+  async function prepareLegacy(){
+    if(legacyPrepared)return;legacyPacked=[];
+    if(!legacyWithinLimit){legacyInvalid=legacyRaw.length;legacyVisible=[];archiveMessage='Старое хранилище превышает предел. Исходный ключ сохранён, частичный перенос не выполняется.';legacyPrepared=true;return;}
+    let total=0;
+    for(const s of legacyVisible){try{const r=await archive.pack(s);total+=r.bytes;legacyPacked.push(r);}catch{legacyHashFailed++;}}
+    if(total>archiveLimits.bytes){legacyPacked=[];archiveMessage='Старое хранилище превышает предел объёма; частичный перенос не выполняется.';}
+    legacyPrepared=true;
+  }
+  async function refreshArchive(render=false){
+    try{archiveData=await archive.read();archiveReady=true;mixArchive();}
+    catch(e){archiveReady=false;archiveMessage=e.message;mixArchive();}
+    if(render&&typeof page!=='undefined'&&page.selectedIndex===3)optionView();
+    statusArchive();
+  }
+  function bootArchive(){
+    if(archiveTask)return archiveTask;archiveBusy=true;statusArchive();
+    archiveTask=(async()=>{try{await prepareLegacy();await refreshArchive(true);}
+      catch(e){archiveReady=false;archiveMessage=e.message;mixArchive();}finally{archiveBusy=false;archiveTask=null;statusArchive();}})();return archiveTask;
+  }
+  const downloadBundle=(records,name)=>{
+    const payload=exportOptionBundle(records),blob=new Blob([payload],{type:'application/json'});
+    if(blob.size>archiveLimits.bundleBytes)throw Error('Архив слишком велик для одного JSON.');
+    const a=document.createElement('a');a.download=name+'.json';a.href=URL.createObjectURL(blob);a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  };
+  async function archiveAction(fn){
+    if(archiveBusy)return;archiveBusy=true;archiveMessage='Выполняю локальную операцию…';statusArchive();
+    try{await fn();}catch(e){archiveMessage=e.message||'Операция не выполнена.';}finally{archiveBusy=false;statusArchive();}
+  }
+  function bindArchiveControls(){
+    const copy=id('optArchiveCopy'),exp=id('optArchiveExport'),old=id('optLegacyExport'),imp=id('optArchiveImport'),file=id('optArchiveFile'),ref=id('optArchiveRefresh'),unsaved=id('optUnsavedExport');
+    copy.onclick=()=>archiveAction(async()=>{
+      if(!archiveReady||!legacyPacked.length)return;const r=await archive.merge(legacyPacked,{skipConflicts:true});legacyConflict=r.conflicts;
+      archiveMessage='Перенесено '+r.added+' снимков, совпадающих '+r.duplicates+'. Старый localStorage оставлен без изменений.';
+      await refreshArchive(true);
+    });
+    exp.onclick=()=>archiveAction(async()=>{downloadBundle(archiveData.records,'SiCluster_options_archive_v25');archiveMessage='Подготовлен JSON '+archiveData.records.length+' сохранённых проверенных снимков. Файл остаётся на вашем устройстве.';});
+    old.onclick=()=>archiveAction(async()=>{downloadBundle(legacyPacked,'SiCluster_options_legacy_backup');archiveMessage='Подготовлен JSON '+legacyPacked.length+' снимков старого хранилища. Само хранилище не изменено.';});
+    unsaved.onclick=()=>archiveAction(async()=>{if(!pendingUnsaved)return;downloadBundle([await archive.pack(pendingUnsaved)],'SiCluster_options_unsaved');archiveMessage='Подготовлен JSON несохранённого снимка; индекс архива не изменён.';});
+    imp.onclick=()=>file.click();
+    file.onchange=e=>{const f=e.target.files?.[0];file.value='';if(!f)return;void archiveAction(async()=>{
+      if(!archiveReady)throw Error('Сначала подтвердите доступ к IndexedDB.');
+      if(f.size>archiveLimits.bundleBytes)throw Error('JSON архива превышает предел 55 МиБ.');
+      const records=await parseOptionBundle(await f.text(),archive),r=await archive.merge(records);
+      archiveMessage='Импортировано '+r.added+' снимков, совпадающих '+r.duplicates+'. Ни один старый снимок не заменён.';
+      await refreshArchive(true);
+    });};
+    ref.onclick=()=>{if(archiveBusy)return;archiveMessage='';void bootArchive();};
+    statusArchive();
+  }
+  mixArchive();void bootArchive();
+
+  async function persistSnapshot(data,k,at,spot,source){
     if(!Number.isFinite(stampMS(at))||stampMS(at)>Date.now())throw Error('Время снимка не может быть в будущем.');
     if(!data.length||data.length>5000)throw Error('Допустимо от 1 до 5000 строк опционов в снимке.');
     const seen=new Map();for(const r of data){if(!cleanRow(r))throw Error('Некорректная серия или инструмент в снимке.');const old=seen.get(r.id);if(old&&JSON.stringify(old)!==JSON.stringify(r))throw Error('Противоречащие строки одного SECID в снимке.');if(!old)seen.set(r.id,r);}data=[...seen.values()];
     const bar=bars.findLast(b=>stampMS(b.t)<=stampMS(at)),age=bar?stampMS(at)-stampMS(bar.t):Infinity;
     const snap={under:k,at,spot:spot!=null?spot:age<=300000?bar.p:null,spotAt:spot!=null?at:age<=300000?bar.t:null,spotKind:spot!=null?'explicit':age<=300000?'chart-close':null,source,rows:data};
-    if(JSON.stringify(snap).length>2_500_000)throw Error('Снимок превышает предел локального хранения.');
-    let next=[snap,...snapshots.filter(s=>s.under!==k||stampMS(s.at)!==stampMS(at))].sort((a,b)=>stampMS(b.at)-stampMS(a.at)).slice(0,capSnapshots);
-    while(next.length>1&&JSON.stringify(next).length>2_500_000)next.pop();
-    if(!next.includes(snap))throw Error('Снимок старше доступного лимита; экспортируйте историю перед импортом.');
-    snapshots=next;storeLocal('options',snapshots);
-    boardContext={ticker:k,filter:'all',key:null,at:snap.at};
-    selection=snapshots.filter(s=>s.under===k).indexOf(snap);expiry='';
-    optionView();
+    if(archiveTask)await archiveTask;let own=false;
+    try{
+      if(!archiveReady)throw Error('IndexedDB не подтверждена. Снимок не сохранён; можно выгрузить его отдельным JSON.');
+      if(archiveData.corrupt)throw Error('В архиве повреждённые записи. Снимок не сохранён. Экспорт проверенных доступен.');
+      if(archiveBusy)throw Error('Локальный архив занят другой операцией. Снимок пока не сохранён.');
+      archiveBusy=true;own=true;archiveMessage='Сохраняю проверенный снимок…';statusArchive();
+      const r=await archive.pack(snap),saved=await archive.merge([r]);archiveMessage=saved.added?'Снимок сохранён в IndexedDB.':'Такой снимок уже есть в IndexedDB.';
+      pendingUnsaved=null;await refreshArchive(false);
+      if(contract===k&&page.selectedIndex===3){boardContext={ticker:k,filter:'all',key:null,at:snap.at,page:0};selection=snapshots.filter(s=>s.under===k).findIndex(s=>stampMS(s.at)===stampMS(snap.at));expiry='';optionView();}
+    }catch(e){pendingUnsaved=snap;archiveMessage=e.message;throw e;}finally{if(own)archiveBusy=false;statusArchive();}
   }
+  // Existing global entry point cannot shrink the old localStorage history.
+  saveSnapshot=(rows,k)=>persistSnapshot(rows,k,nowStamp(),null,'MOEX').catch(e=>{const n=id('optStatus');if(n)n.textContent=e.message;});
   loadOptions=async function(){
     if(!online)return connection();const target=id('optStatus'),k=contract;
     try{
@@ -373,14 +587,14 @@
       // relabel another/unknown expiry's options as the chosen future.
       const exact=securities.filter(r=>underlying(r)===k.toUpperCase()),rows=optionRows(exact,marketdata,k.slice(0,2));
       if(!rows.length)throw Error('Нет строк с подтверждённым базовым контрактом '+k+'. Проверьте подписку или импортируйте собственный снимок.');
-      persistSnapshot(rows,k,nowStamp(),null,'MOEX');
+      await persistSnapshot(rows,k,nowStamp(),null,'MOEX');
     }catch(e){if(id('optStatus')===target)target.textContent=e.message;}
   };
   function importBoard(file){
     file.onchange=async e=>{const f=e.target.files?.[0],k=contract,target=id('optStatus');if(!f)return;
       try{if(f.size>2_500_000)throw Error('CSV должен быть до 2,5 МБ.');
         const parsed=fromCSV(await f.text(),k);if(k!==contract||id('optStatus')!==target||page.selectedIndex!==3)return;
-        persistSnapshot(optionRows(parsed.rows,parsed.rows,k.slice(0,2)),k,parsed.at||nowStamp(),parsed.spot,'CSV');
+        await persistSnapshot(optionRows(parsed.rows,parsed.rows,k.slice(0,2)),k,parsed.at||nowStamp(),parsed.spot,'CSV');
       }catch(e){if(id('optStatus')===target)target.textContent=e.message;}};
   }
   const formatDate=s=>s?s.slice(0,10):'—';
@@ -483,15 +697,16 @@
     if(info){boardContext.key=info.key;boardContext.at=s.at;expiry=info.date;selection=snapshots.filter(x=>x.under===contract).indexOf(s);}
     const days=info?[...new Set(info.snapshots.map(x=>formatDate(x.at)))]:[],i=info?.snapshots.indexOf(s)??-1;
     const exists=!!s;
-    workspace.innerHTML='<div class="band"><b>'+es(contract)+' · Опционная доска</b>'+select('catalog','Каталог',[['active','Активные'],['expired','История'],['all','Все сохранённые']],filter)+select('series','Серия',info?a.map(x=>[x.key,seriesLabel(x)]):[['','— нет серий —']],info?.key||'')+actionBtn('getOpts',online?'Загрузить MOEX':'Подключить AlgoPack')+btn('uploadOpts','Импорт CSV')+'<input type="file" id="optFile" hidden accept=".csv">'+btn('strategy','Конструкция')+btn('opx-panel','Слои графика')+'</div><p id="optStatus" role="status"></p><div class="band">'+btnDisabled('opt-visual','Визуал',!exists)+btn('opt-visual-hist','Визуал ист.')+btnDisabled('opt-delta','ΔОИ день',!exists)+btnDisabled('opt-iv','IV / GEX',!exists)+btn('opt-walls','Крупные заявки ↗')+btn('opt-flow','Заявки на свече ↗')+btnDisabled('optCSV','CSV выбранного снимка',!exists)+'</div><div id="board"></div>';
+    workspace.innerHTML='<div class="band"><b>'+es(contract)+' · Опционная доска</b>'+select('catalog','Каталог',[['active','Активные'],['expired','История'],['all','Все сохранённые']],filter)+select('series','Серия',info?a.map(x=>[x.key,seriesLabel(x)]):[['','— нет серий —']],info?.key||'')+actionBtn('getOpts',online?'Загрузить MOEX':'Подключить AlgoPack')+btn('uploadOpts','Импорт CSV')+'<input type="file" id="optFile" hidden accept=".csv">'+btn('strategy','Конструкция')+btn('opx-panel','Слои графика')+'</div><p id="optStatus" role="status"></p><div class="band"><button type="button" id="optArchiveCopy">Копировать старые снимки</button><button type="button" id="optArchiveExport">Экспорт архива JSON</button><button type="button" id="optLegacyExport">Экспорт старых снимков JSON</button><button type="button" id="optArchiveImport">Импорт архива JSON</button><input id="optArchiveFile" type="file" hidden accept=".json,application/json"><button type="button" id="optArchiveRefresh">Обновить архив</button><button type="button" id="optUnsavedExport">JSON несохранённого снимка</button></div><p id="optArchiveStatus" role="status"></p><div class="band">'+btnDisabled('opt-visual','Визуал',!exists)+btn('opt-visual-hist','Визуал ист.')+btnDisabled('opt-delta','ΔОИ день',!exists)+btnDisabled('opt-iv','IV / GEX',!exists)+btn('opt-walls','Крупные заявки ↗')+btn('opt-flow','Заявки на свече ↗')+btnDisabled('optCSV','CSV выбранного снимка',!exists)+'</div><div id="board"></div>';
     id('getOpts').onclick=loadOptions;id('uploadOpts').onclick=()=>id('optFile').click();importBoard(id('optFile'));id('strategy').onclick=strategy;id('opx-panel').onclick=panel;
+    bindArchiveControls();
     id('opx-series').disabled=!exists;
     id('opx-catalog').onchange=e=>{boardContext.filter=e.target.value;boardContext.key=boardContext.at=null;boardContext.page=0;optionView();};
     id('opx-series').onchange=e=>{boardContext.key=e.target.value;boardContext.at=null;boardContext.page=0;optionView();};
     const unavailable=title=>dialog(title,'<p>Раздел недоступен: нет подтверждённой ленты заявок по опционам и привязки к свече. Снимки ОИ, Bid/Offer и дневной объём не являются лентой заявок; подставлять их нельзя.</p>');
     id('opt-walls').onclick=()=>unavailable('Крупные заявки');id('opt-flow').onclick=()=>unavailable('Заявки на свече');
     id('opt-visual-hist').onclick=()=>profileDialog(info,s,true);
-    if(!exists){id('board').innerHTML='<div class="empty"><h3>Нет сохранённых серий выбранного каталога</h3><p>Загрузите доступный снимок MOEX или импортируйте свой CSV. История — только ранее сохранённые или импортированные снимки; активные/истекшие определены по календарной дате экспирации, не статусу биржи. Поля STRIKE, OPTIONTYPE, LASTTRADEDATE; для истории SNAPSHOT_AT МСК, FUTURES_PRICE, SERIES_TYPE, UNDERLYINGASSET, SECID. Локальный предел: '+capSnapshots+' снимков и 2,5 МБ.</p></div>';return;}
+    if(!exists){id('board').innerHTML='<div class="empty"><h3>Нет сохранённых серий выбранного каталога</h3><p>Загрузите доступный снимок MOEX или импортируйте свой CSV. История — только ранее сохранённые или импортированные снимки; активные/истекшие определены по календарной дате экспирации, не статусу биржи. Поля STRIKE, OPTIONTYPE, LASTTRADEDATE; для истории SNAPSHOT_AT МСК, FUTURES_PRICE, SERIES_TYPE, UNDERLYINGASSET, SECID. Локальный предел: '+archiveLimits.count+' снимков и 48 МиБ IndexedDB, без автоматического удаления. Старые снимки этого адреса видны, но переносятся только по кнопке.</p></div>';return;}
     const r=boardRows(s,info.key)||[],p=snapSpot(s),sum=boardSummary(r,p.f,s.at,info.date),hist=pcrHistory(info,s),stats=historyStats(hist),sumLatest=boardSummary(boardRows(latest,info.key)||[],snapSpot(latest).f,latest.at,info.date);
     id('board').innerHTML='<p><b>'+es(seriesLabel(info))+'</b> · диапазон '+es(info.snapshots[0].at)+' → '+es(latest.at)+' МСК</p>'+modalNav(info,s,'main-opt')+'<div class="band"><span>Выбранный ОИ <b>'+es(s.at)+' МСК</b></span><span>Последний сохранённый <b>'+es(latest.at)+' МСК</b> · Call '+fmtShort(sumLatest.call)+' / Put '+fmtShort(sumLatest.put)+'</span><span>'+es(spotText(p))+'</span></div><div class="band"><span>PCR ОИ <b>'+fmtShort(sum.pcrOI)+'</b> '+spark(hist,'#54c9ff','PCR ОИ в течение даты',135,30)+' Начало → конец '+fmtShort(stats.start)+' → '+fmtShort(stats.end)+'; min/max '+fmtShort(stats.min)+' / '+fmtShort(stats.max)+'</span><span>PCR объём <b>'+fmtShort(sum.pcrVolume)+'</b></span><span>Max Pain <b>'+fmtShort(sum.pain)+'</b></span><span>ATM <b>'+fmtShort(sum.atm)+'</b></span><span>Σ ОИ Call <b>'+fmtShort(sum.call)+'</b> / Put <b>'+fmtShort(sum.put)+'</b></span><span>До эксп. <b>'+fmtShort(sum.days)+'</b> дн.</span></div>'+boardTable(info,s)+'<p class="small">Δ к предыдущему сохранённому снимку именно этой серии; если отсутствует ОИ или изменились SECID стороны, Δ неизвестна. История и дневной PCR показаны до выбранного снимка, без заполнения пропусков. Подтверждённая цена для ATM — не позднее 5 мин. от снимка; время экспирации 18:45 МСК — расчётное соглашение. Никаких реальных рыночных данных в комплекте публичной версии.</p>';
     id('opt-page-prev').onclick=()=>{boardContext.page--;optionView();};id('opt-page-next').onclick=()=>{boardContext.page++;optionView();};

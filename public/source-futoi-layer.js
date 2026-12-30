@@ -5,6 +5,8 @@
   'use strict';
   const families = Object.freeze({SiH7:'Si', CRH7:'CR', CNYRUBF:'CNYRUBF', USDRUBF:'USDRUBF'});
   const family = ticker => Object.hasOwn(families, ticker) ? families[ticker] : null;
+  // Exact native quarterly validation; the independent live/tick layer keeps its four-code context.
+  const packetFamily = ticker => family(ticker)||/^(Si|CR|RI)[FGHJKMNQUVXZ][0-9]$/.exec(typeof ticker==='string'?ticker:'')?.[1]||null;
   const DAY = 86400000, STEP = 300000, MSK = 10800000;
   const dateOK = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10) === d;
   const dayAt = ms => new Date(ms + MSK).toISOString().slice(0,10);
@@ -32,7 +34,7 @@
     (typeof v==='string' && /^-?\d+$/.test(v) && Number.isSafeInteger(Number(v)) ? Number(v) : null);
   const nonneg = v => {const n = whole(v); return n!==null && n>=0 ? n : null};
   function snapshotMap(rows, ticker, from, to, now) {
-    const expected=family(ticker), slots=new Map(), map=new Map(), packets=new Map();
+    const expected=packetFamily(ticker), slots=new Map(), map=new Map(), packets=new Map();
     if (!expected || !Array.isArray(rows) || !dateOK(from) || !dateOK(to) || !Number.isFinite(now)) throw fail('protocol');
     let rejected=0, duplicates=0, latest=null;
     for(const r of rows) {
@@ -86,7 +88,7 @@
   // Read each requested date ONCE. A short response is an observed fragment,
   // not proof of completeness. At the documented 1000-row cap, refuse it.
   async function readDays(ticker,from,to,reader){
-    const expected=family(ticker)||/^(Si|CR|RI)[FGHJKMNQUVXZ][0-9]$/.exec(ticker)?.[1];
+    const expected=packetFamily(ticker);
     if(!expected||!dateOK(from)||!dateOK(to)||from>to||Date.parse(to)-Date.parse(from)>6*DAY)throw fail('protocol');
     const all=[];
     for(let d=Date.parse(from);d<=Date.parse(to);d+=DAY){

@@ -92,6 +92,12 @@
     }
     for(const r of rows){if(!Array.isArray(r))continue;evidence.delete(r);const p=grouped.get(r[0]);if(p&&equalValues(p.vals,ohlcv(r)))evidence.set(r,p);}
   }
+  // Expose an already-verified TradeStats observation to F&Y, without mutating GTC or the chart.
+  function nativePriceObservation(ticker,row,now=Date.now()){
+    const p=evidence.get(row),t=stamp(row),cut=timeCut(now);
+    if(!p||p.ticker!==ticker||p.ms!==closeMs(t)||cut===null||p.pub>cut||!equalValues(p.vals,ohlcv(row)))return null;
+    return Object.freeze({ticker,closeTime:t,tradeSessionDate:p.td??null,publishedAt:p.publishedAt});
+  }
   function chartIndex(rows,rawRows,ticker,kind){
     const times=new Map(),prices=new Map();
     for(const row of rows){const t=stamp(row);if(typeof t==='string')times.set(t,(times.get(t)||0)+1);}
@@ -236,5 +242,5 @@
     if(nets.some(g=>!Number.isSafeInteger(g.delta)))return missing('Нетто вне точного диапазона.');
     return {available:true,family:fam,attribution:false,source:labels[current.id],sourceId:current.id,previousPublishedAt:previous.publishedAt,publishedAt:current.publishedAt,session,seq:current.seq,timing:current.pub<=BigInt(ms)*N?'К закрытию M5':'Ретроспектива: опубликовано после закрытия M5',changes,nets};
   }
-  globalThis.siGtcDataV12=Object.freeze({project,build,capturePriceRows,invalidate,timeCut,familyWindow});
+  globalThis.siGtcDataV12=Object.freeze({project,build,capturePriceRows,nativePriceObservation,invalidate,timeCut,familyWindow});
 })();
