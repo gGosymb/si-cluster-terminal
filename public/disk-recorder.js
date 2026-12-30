@@ -3,7 +3,7 @@
   'use strict';
   const TICKERS = ['SiH7', 'CRH7', 'CNYRUBF', 'USDRUBF'];
   const LIMIT = 12000, ENDPOINT = '/api/recorder';
-  const sharedV9 = typeof window !== 'undefined' && ['8767','8768','8769','8770','8771','8772','8773','8774','8775','8776','8777'].includes(window.location?.port);
+  const sharedV9 = typeof window !== 'undefined' && ['8767','8768','8769','8770','8771','8772','8773','8774','8775','8776','8777','8778'].includes(window.location?.port);
   const phases = {idle:'Не запущена', starting:'Запуск', recording:'Запись идёт', backoff:'Пауза перед повтором', stopped:'Остановлена', error:'Ошибка записи'};
   const n = v => Number.isSafeInteger(v) && v >= 0;
   const count = v => n(v) ? v.toLocaleString('ru-RU') : '—';

@@ -9,7 +9,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo Si Cluster v20 - Local ^(read-only^)
+echo Si Cluster v21 - Local ^(read-only^)
 echo The default browser will open after the local server is ready.
 echo Demo mode needs no API key or previous terminal. Press Ctrl+C to stop.
 node --use-system-ca "%~dp0server.mjs" --open

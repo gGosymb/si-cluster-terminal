@@ -16,3 +16,9 @@
 #price-auto-v17.manual-y{border-color:#71adff;color:#bcd8ff}
 
 #wheel-guide-v20{white-space:nowrap;color:#a6b0c5}@media (max-width:899px),(pointer:coarse){#wheel-guide-v20{display:none}}
+
+/* Always reachable, including compact palettes where the prior chart tool is hidden. */
+#legend[type=button]{pointer-events:auto;display:inline-flex;z-index:2;top:31px;height:20px;min-height:0;max-width:calc(100% - 65px);padding:1px 7px;border:1px solid #405065;border-radius:4px;background:#1a2532;color:#d4dfeb;cursor:pointer;white-space:nowrap;line-height:1;font-size:11px}
+#legend[type=button]:hover,#legend[type=button]:focus-visible{border-color:#6ed4be;background:#243545}
+@media(max-width:650px){#legend[type=button]{top:27px;height:22px;font-size:11px;gap:4px}}
+@media(max-height:500px){#legend[type=button]{top:19px}}

@@ -270,7 +270,8 @@ function overlays(view){
  for(let k=0;k<4;k++)if(flags[k]){
  const r=sets.reduce((a,b)=>a.k[k]>b.k[k]?a:b);if(!r.k[k]||r.k[k]<threshold)continue;
  let x=px(first+j),y=py(r.p),rad=clamp(Math.log2(1+r.k[k]),2,Math.max(3,Math.min(dx/2,13))),s=[up,down,down,up][k];
- ctx.beginPath();if(k<2)ctx.arc(x,y,rad,0,7);else ctx.rect(x-rad,y-rad,2*rad,2*rad);ctx.fillStyle=s+'60';ctx.fill();ctx.strokeStyle=s;ctx.stroke()
+ // Ticks stay on price: slanted strokes are not FUTOI participant symbols.
+ ctx.save();ctx.beginPath();ctx.moveTo(x-rad,y+(k<2?rad:-rad)*.45);ctx.lineTo(x+rad,y-(k<2?rad:-rad)*.45);ctx.strokeStyle=s;ctx.lineWidth=2;ctx.stroke();ctx.restore()
  }}
  if(!seen)text('Нет сделок в видимом диапазоне',X/2,T+14,'#e1ba76','center')
  }
