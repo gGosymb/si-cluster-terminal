@@ -195,5 +195,22 @@
     return projectIndexed(ticker,cache.slots,rows,cache.chart,{...opts,feed,from,until});
   }
   if(typeof window!=='undefined'){for(const name of ['si-feed-changed','si-v11-futoi-changed','pagehide'])window.addEventListener(name,invalidate);}
-  globalThis.siGtcDataV12=Object.freeze({project,build,capturePriceRows,invalidate});
+  // v22: as-of the VIEWER's cutoff, not necessarily as-of the candle close.
+  // Never infer a trade-session date from a civil date or a family from a price.
+  function familyWindow(ticker,observations,close,session,asOf){
+    const fam=family(ticker), missing=reason=>({available:false,family:fam,reason,attribution:false});
+    const ms=closeMs(close),cut=timeCut(asOf);
+    if(!fam||!day(session)||ms===null||cut===null||BigInt(ms)*N>cut)return missing('Не подтверждены семейство, сессия или закрытие M5.');
+    const slots=observed(ticker,observations),current=pick(slots,ms,cut,true),previous=pick(slots,ms-M5,cut,true);
+    if(!current||!previous)return missing('Нет двух однозначных опубликованных снимков ФИЗ/ЮР ровно через 5 минут к выбранному моменту. Архив без SYSTIME не подставляется.');
+    if(current.tradingDay!==session||previous.tradingDay!==session)return missing('Дата торговой сессии FUTOI не подтверждена или не совпадает с сессией ленты. TRADEDATE не заменяет её.');
+    if(current.tradeDate!==previous.tradeDate||current.id!==previous.id||current.session!==previous.session||current.seq!==previous.seq+1||current.pub<previous.pub)return missing('Граница сессии, источника или разрыв последовательности SEQNUM; сравнение недоступно.');
+    if(!safeBalance(current.v)||!safeBalance(previous.v))return missing('Не совпадают итоги лонгов и шортов двух групп.');
+    const names=['ФИЗ · лонг','ФИЗ · шорт','ЮР · лонг','ЮР · шорт'],count=(v,i)=>{const n=v[i+4];return nonneg(n)&&n<=v[i]&&((n===0)===(v[i]===0))?n:null;};
+    const changes=names.map((name,i)=>{const a=count(previous.v,i),b=count(current.v,i);return {name,previous:previous.v[i],current:current.v[i],delta:current.v[i]-previous.v[i],holdersBefore:a,holdersAfter:b,holderDelta:a===null||b===null?null:b-a};});
+    const nets=[0,2].map(i=>({name:i===0?'ФИЗ':'ЮР',previous:previous.v[i]-previous.v[i+1],current:current.v[i]-current.v[i+1],delta:changes[i].delta-changes[i+1].delta}));
+    if(nets.some(g=>!Number.isSafeInteger(g.delta)))return missing('Нетто вне точного диапазона.');
+    return {available:true,family:fam,attribution:false,source:labels[current.id],sourceId:current.id,previousPublishedAt:previous.publishedAt,publishedAt:current.publishedAt,session,seq:current.seq,timing:current.pub<=BigInt(ms)*N?'К закрытию M5':'Ретроспектива: опубликовано после закрытия M5',changes,nets};
+  }
+  globalThis.siGtcDataV12=Object.freeze({project,build,capturePriceRows,invalidate,timeCut,familyWindow});
 })();
