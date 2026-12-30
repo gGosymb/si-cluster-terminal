@@ -189,7 +189,7 @@
     const packet=await res.json();if(ticket!==generation)return;
     if(!res.ok){const safe={400:'Проверьте контракт, даты и токен.',401:'Проверьте вход на сайт и токен AlgoPack.',403:'Нет доступа к TradeStats. Проверьте права токена и тариф.',404:'TradeStats по этому контракту не найден.',409:'Контракт или повторные строки не подтверждены. Сверка отменена.',413:'Слишком большой запрос.',429:'Лимит MOEX. Повторите позже.',502:'Не получен полный согласованный ответ TradeStats. Проверьте соединение и попробуйте снова.'};throw Error(safe[res.status]||'Источник TradeStats недоступен.')}
     if(packet.ticker!==ticker||packet.from!==from||packet.till!==till)throw Error('Контракт или период ответа не совпал. Сверка отменена.');
-    report={result:reconcile(s.records,packet),packet,name:s.label};info.textContent='Сверка завершена. Это снимок на момент запроса.';draw();
+    report={result:reconcile(s.records,packet),packet,name:s.label};window.siInstrumentCatalogV24?.rememberComparison(packet,report.result);info.textContent='Сверка завершена. Это снимок на момент запроса.';draw();
    }catch(e){if(ticket===generation)info.textContent=e.name==='SyntaxError'||e.name==='TypeError'?'Шлюз не вернул данные. Проверьте соединение и вход на сайт.':e.message}
    finally{if(ticket===generation){q('check').disabled=false;abort=null}}
   };

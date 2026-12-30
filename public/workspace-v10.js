@@ -35,7 +35,7 @@
   addTools('Закреплённые инструменты',nav);addTools('Источники и рабочие модули',mwActions);addTools('Архив и проверка данных',v9);
   if(v9?.querySelector('.v9-label'))v9.querySelector('.v9-label').hidden=true;
   const header=document.querySelector('body > header');
-  if(header?.querySelector('strong')&&!header.querySelector('.v10-brand')){const brand=el('span','v10-brand','Si Cluster'),edition=el('small','v10-edition','V23');header.querySelector('strong').append(brand,edition);}
+  if(header?.querySelector('strong')&&!header.querySelector('.v10-brand')){const brand=el('span','v10-brand','Si Cluster'),edition=el('small','v10-edition','V24');header.querySelector('strong').append(brand,edition);}
   document.body.classList.add('v10-workspace');
   const media=window.matchMedia('(max-width: 760px)'),short=window.matchMedia('(max-height: 490px)');
   const storage=new Map();let ticker='',prefs=clean(null),mobileSide=null,appliedMobile=media.matches,focusMode=false;

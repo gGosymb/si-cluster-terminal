@@ -14,6 +14,7 @@
     let t=String(row.seriesType||'').trim().toLowerCase();
     const explicit={w:'weekly',weekly:'weekly','недельная':'weekly',m:'monthly',monthly:'monthly','месячная':'monthly',q:'quarterly',quarterly:'quarterly','квартальная':'quarterly'};
     if(Object.hasOwn(explicit,t))return explicit[t];
+    if(/W[0-9]{4}$/i.test(String(row.seriesCode||'')))return 'weekly';
     // MOEX short code: base, strike, settlement, expiry month+side, year, optional week A–E.
     let m=/^[A-Z\d]{2}\d+(?:[.,]\d+)?[AB]([A-X])\d([A-E])?$/.exec(String(row.id||'').toUpperCase());
     if(!m)return 'unknown';
@@ -33,9 +34,9 @@
   }
   function series(rows,filter='all') {
     let out=new Map();
-    for(let r of rows||[]){if(!dateOK(r.date))continue;let type=cadence(r),key=r.date+'|'+type;
+    for(let r of rows||[]){if(!dateOK(r.date))continue;let type=cadence(r),key=serKey(r);
       if(filter!=='all'&&type!==filter)continue;
-      if(!out.has(key))out.set(key,{key,date:r.date,type,rows:[]});out.get(key).rows.push(r);
+      if(!out.has(key))out.set(key,{key,date:r.date,type,code:seriesName(r.seriesCode),marketClass:optionClass(r.id),rows:[]});out.get(key).rows.push(r);
     }
     return [...out.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.type.localeCompare(b.type));
   }
@@ -66,16 +67,167 @@
       let r=Object.fromEntries(names.map((s,j)=>[s,cells[j].trim()]));for(let k of ['strike','openposition','openpositionchange','volatility','theorprice','last','bid','offer','voltoday'])if(r[k])r[k]=r[k].replace(',','.');
       if(r.snapshot_at){if(!Number.isFinite(stampMS(r.snapshot_at)))throw Error('SNAPSHOT_AT: укажи дату и время МСК, ГГГГ-ММ-ДД ЧЧ:ММ:СС.');const t=r.snapshot_at.replace('T',' ').padEnd(19,':00');if(at&&at!==t)throw Error('В одном файле допускается одно время снимка.');at=t;}
       if(r.futures_price){const p=n(r.futures_price.replace(',','.'));if(!(p>0)||spot!=null&&p!==spot)throw Error('В одном файле укажи одну положительную FUTURES_PRICE.');spot=p;}
-      if(r.assetcode&&r.assetcode.toUpperCase()!==contract.slice(0,2).toUpperCase()||underlying(r)&&underlying(r)!==contract.toUpperCase())throw Error('Данные другой базовой серии в строке '+(i+2)+'.');
+      if(r.assetcode&&r.assetcode.toUpperCase()!==contract.slice(0,2).toUpperCase()||underlying(r)&&underlying(r)!==contract.toUpperCase()||r.underlyingasset&&r.underlyingasset.toUpperCase()!==contract.toUpperCase()&&underlying({underlyingasset:r.underlyingasset})!==contract.toUpperCase())throw Error('Данные другой или неподтверждённой базовой серии в строке '+(i+2)+'.');
+      if(r.series_code&&!seriesName(r.series_code))throw Error('Неподтверждённый код SERIES_CODE в строке '+(i+2)+'.');
       r.secid||=contract+'-CSV-'+r.lasttradedate+'-'+r.strike+'-'+r.optiontype;r.assetcode=contract.slice(0,2);rows.push(r);
     }return {rows,at,spot};
   }
-  const model={stampMS,closeMS,cadence,underlying,series,choose,scenario,visibleHedge,fromCSV,totals,summaryOpt,riskShape};
+
+  // Read-only board projections. One known contract, one explicitly selected
+  // date/cadence series. Missing legs and changing membership are not zero.
+  const safeQty=x=>Number.isSafeInteger(x)&&x>=0;
+  const snapSpot=s=>{
+    const f=n(s?.spot),at=stampMS(s?.at),p=stampMS(s?.spotAt);
+    // A user-stamped price is eligible; a chart close is an explicitly marked
+    // approximation only if it was already known and within five minutes.
+    return f>0&&Number.isFinite(at)&&Number.isFinite(p)&&p<=at&&at-p<=300000?{f,at:s.spotAt,exact:p===at&&s.spotKind==='explicit'}:{f:null,at:null,exact:false};
+  };
+  // Preserve observable MOEX series names/classes where supplied; don't
+  // merge otherwise identical expiry dates with different option-class codes.
+  const seriesName=s=>/^((?:Si|CR|RI)-\d{1,2}\.\d{2,4}(?:W\d{4})?)(?=\s|$)/i.exec(String(s||'').trim())?.[1].toUpperCase()||'';
+  function optionClass(id){
+    const a=/^([A-Z\d]{2})\d+(?:[.,]\d+)?([AB])([A-X])(\d)([A-E])?$/.exec(String(id||'').toUpperCase());
+    return a?a[1]+' '+a[2]+' '+((a[3].charCodeAt(0)-65)%12+1)+'/'+a[4]+(a[5]||''):'';
+  }
+  const serKey=r=>{
+    if(!dateOK(r?.date))return '';const name=seriesName(r.seriesCode),cls=optionClass(r.id);
+    return r.date+'|'+cadence(r)+(name||cls?'|'+name+'|'+cls:'');
+  };
+  const cleanRow=r=>r&&typeof r.id==='string'&&r.id.length&&r.id.length<=160&&serKey(r)&&typeof r.call==='boolean'&&Number.isFinite(r.k)&&r.k>0;
+  function boardRows(s,key) {
+    const m=new Map(),bad=new Set();
+    for(const r of Array.isArray(s?.rows)?s.rows:[]){
+      if(!cleanRow(r)||serKey(r)!==key)continue;
+      if(m.has(r.id)){const a=m.get(r.id);if(['date','k','call','oi','volume','bid','ask','iv','delta'].some(x=>a[x]!==r[x]))bad.add(r.id);continue;}
+      m.set(r.id,r);
+    }
+    // Fail closed on conflicting quotes for one instrument. A conflict at one
+    // strike must not masquerade as a smaller complete series.
+    return bad.size?null:[...m.values()];
+  }
+  function boardCatalog(snapshots,k,now=Date.now()){
+    const byTime=new Map(),conflicts=new Set();
+    for(const s of Array.isArray(snapshots)?snapshots:[]){
+      const ms=stampMS(s?.at);if(s?.under!==k||!Number.isFinite(ms)||ms>now||!Array.isArray(s.rows))continue;
+      if(byTime.has(ms)&&JSON.stringify(byTime.get(ms))!==JSON.stringify(s)){conflicts.add(ms);continue;}
+      if(!byTime.has(ms))byTime.set(ms,s);
+    }
+    const all=[...byTime].filter(([ms])=>!conflicts.has(ms)).sort((a,b)=>a[0]-b[0]).map(x=>x[1]),out=new Map();
+    for(const snap of all){
+      const keys=new Set(snap.rows.filter(cleanRow).map(serKey));
+      for(const key of keys){
+        const rows=boardRows(snap,key);if(!rows?.length)continue;
+        if(!out.has(key)){const [date,type]=key.split('|');out.set(key,{key,date,type,code:key.split('|')[2]||'',marketClass:key.split('|')[3]||'',active:date>=new Date(now+10800000).toISOString().slice(0,10),snapshots:[]});}
+        out.get(key).snapshots.push(snap);
+      }
+    }
+    return [...out.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.type.localeCompare(b.type));
+  }
+  function indexStrikes(rows){
+    const map=new Map();for(const r of rows||[]){if(!map.has(r.k))map.set(r.k,[[],[]]);map.get(r.k)[r.call?0:1].push(r);}return map;
+  }
+  const indexedSide=(map,k,call)=>map.get(k)?.[call?0:1]||[];
+  function sideTotal(rows,key){
+    if(!rows?.length)return null;let sum=0;
+    for(const r of rows){const x=r[key];if(!safeQty(x)||!Number.isSafeInteger(sum+x))return null;sum+=x;}
+    return sum;
+  }
+  function sideChange(a,b){
+    if(!a?.length||!b?.length||a.length!==b.length)return null;
+    const prev=new Map(b.map(r=>[r.id,r]));
+    if(prev.size!==b.length||a.some(r=>!prev.has(r.id)))return null;
+    const x=sideTotal(a,'oi'),y=sideTotal(b,'oi');return x===null||y===null?null:x-y;
+  }
+  function strikeBoard(seriesInfo,selected){
+    const i=seriesInfo.snapshots.indexOf(selected);if(i<0)return [];
+    const key=seriesInfo.key,history=seriesInfo.snapshots.slice(0,i+1).map(s=>({at:s.at,map:indexStrikes(boardRows(s,key))})),curr=history.at(-1).map,prev=i?history[i-1].map:new Map();
+    const strikes=[...curr.keys()].sort((a,b)=>b-a);
+    return strikes.map(k=>{
+      const side=call=>({oi:sideTotal(indexedSide(curr,k,call),'oi'),delta:sideChange(indexedSide(curr,k,call),indexedSide(prev,k,call)),
+        history:history.map(s=>({at:s.at,v:sideTotal(indexedSide(s.map,k,call),'oi')}))});
+      return {k,call:side(true),put:side(false)};
+    });
+  }
+  const fraction=(a,b)=>a!==null&&b!==null&&b>0?a/b:null;
+  function boardSummary(rows,F,at,ex){
+    const c=sideTotal(rows.filter(r=>r.call),'oi'),p=sideTotal(rows.filter(r=>!r.call),'oi'),
+      cv=sideTotal(rows.filter(r=>r.call),'volume'),pv=sideTotal(rows.filter(r=>!r.call),'volume');
+    const stats=summaryOpt(rows,F,at,ex),get=k=>stats.find(x=>x[0]===k)?.[1]??null;
+    return {call:c,put:p,pcrOI:fraction(p,c),pcrVolume:fraction(pv,cv),atm:get('ATM'),pain:c===null||p===null?null:get('Max Pain'),days:get('До эксп., дн.')};
+  }
+  function daySnapshots(info,day,through){
+    return info.snapshots.filter(s=>s.at.slice(0,10)===day&&(!through||stampMS(s.at)<=stampMS(through.at)));
+  }
+  function pcrHistory(info,selected){
+    return daySnapshots(info,selected.at.slice(0,10),selected).map(s=>{
+      const rows=boardRows(s,info.key)||[];
+      return {at:s.at,v:fraction(sideTotal(rows.filter(r=>!r.call),'oi'),sideTotal(rows.filter(r=>r.call),'oi'))};
+    });
+  }
+  function dayChange(info,day,through){
+    const snaps=daySnapshots(info,day,through),a=snaps[0],b=snaps.at(-1),first=boardRows(a,info.key)||[],last=boardRows(b,info.key)||[];
+    const fm=indexStrikes(first),lm=indexStrikes(last),ks=[...new Set([...fm.keys(),...lm.keys()])].sort((a,b)=>a-b);
+    const known=snaps.length>1;
+    return {first:a?.at||null,last:b?.at||null,spot:snapSpot(b),rows:ks.map(k=>({k,call:known?sideChange(indexedSide(lm,k,true),indexedSide(fm,k,true)):null,put:known?sideChange(indexedSide(lm,k,false),indexedSide(fm,k,false)):null})),count:snaps.length};
+  }
+  const cdf=x=>{const z=Math.abs(x),q=1/(1+.2316419*z),pdf=Math.exp(-.5*z*z)/Math.sqrt(2*Math.PI),p=1-pdf*q*(.31938153+q*(-.356563782+q*(1.781477937+q*(-1.821255978+q*1.330274429))));return x<0?1-p:p;};
+  function blackPrice(F,K,t,sigma,call){
+    if(!(F>0&&K>0&&t>0&&sigma>0))return null;const v=sigma*Math.sqrt(t),d1=Math.log(F/K)/v+v/2,d2=d1-v;
+    return call?F*cdf(d1)-K*cdf(d2):K*cdf(-d2)-F*cdf(-d1);
+  }
+  function midpointIV(row,F,t){
+    const bid=n(row.bid),ask=n(row.ask),K=row.k;if(!(F>0&&K>0&&t>0&&bid>0&&ask>=bid))return null;
+    const price=bid+(ask-bid)/2,lower=Math.max(0,row.call?F-K:K-F),upper=row.call?F:K;
+    if(!(price>lower+1e-8&&price<upper))return null;
+    let lo=1e-8,hi=10;
+    if(blackPrice(F,K,t,hi,row.call)<price)return null;
+    for(let i=0;i<60;i++){let mid=(lo+hi)/2;if(blackPrice(F,K,t,mid,row.call)<price)lo=mid;else hi=mid;}
+    const v=(lo+hi)/2*100;return Number.isFinite(v)?v:null;
+  }
+  function equalDistanceSkew(rows,F){
+    if(!(F>0))return {skew:null,distance:null};
+    const side=call=>rows.filter(r=>r.call===call&&r.iv>0&&(call?r.k>F:r.k<F)).map(r=>[Math.abs(r.k-F),r.iv]).sort((a,b)=>a[0]-b[0]);
+    const c=side(true),p=side(false);if(!c.length||!p.length)return {skew:null,distance:null};
+    function interp(a,d){for(let i=0;i<a.length;i++){if(a[i][0]===d)return a[i][1];if(i&&a[i-1][0]<d&&d<a[i][0])return a[i-1][1]+(a[i][1]-a[i-1][1])*(d-a[i-1][0])/(a[i][0]-a[i-1][0]);}return null;}
+    const distance=Math.max(c[0][0],p[0][0]),ci=interp(c,distance),pi=interp(p,distance);
+    return {skew:ci===null||pi===null?null:pi-ci,distance:ci===null||pi===null?null:distance};
+  }
+  function atmIVOnly(rows,F,at,ex){
+    if(!(F>0)||!rows.length)return null;
+    const t=(closeMS(ex)-stampMS(at))/31536000000,idx=indexStrikes(rows),ks=[...idx.keys()].sort((a,b)=>a-b),k=ks.reduce((a,b)=>Math.abs(a-F)<=Math.abs(b-F)?a:b),c=idx.get(k)[0],p=idx.get(k)[1];
+    if(c.length!==1||p.length!==1)return null;const ci=midpointIV(c[0],F,t),pi=midpointIV(p[0],F,t);return ci===null||pi===null?null:(ci+pi)/2;
+  }
+  function ivGex(rows,F,at,ex){
+    const t=(closeMS(ex)-stampMS(at))/31536000000,values=rows.map(r=>({...r,iv:midpointIV(r,F,t)})),ks=[...new Set(rows.map(r=>r.k))].sort((a,b)=>a-b);
+    const gamma=(r,f)=>{
+      if(!safeQty(r.oi)||!(f>0&&t>0))return null;if(r.oi===0)return 0;if(!(r.iv>0))return null;
+      const v=r.iv/100*Math.sqrt(t),d=Math.log(f/r.k)/v+v/2;
+      const g=Math.exp(-d*d/2)/(Math.sqrt(2*Math.PI)*f*v)*r.oi*(r.call?1:-1);
+      return Number.isFinite(g)?g:null;
+    };
+    const total=(a,f)=>{if(!a.length)return null;let x=0;for(const r of a){let g=gamma(r,f);if(g===null)return null;x+=g;}return Number.isFinite(x)?x:null;};
+    const vm=indexStrikes(values),groups=ks.map(k=>{const legs=vm.get(k).flat(),unique=call=>{const a=indexedSide(vm,k,call);return a.length===1?a[0].iv:null;};return {k,call:unique(true),put:unique(false),gex:legs.some(r=>r.call)&&legs.some(r=>!r.call)?total(legs,F):null};});
+    const atm=F>0&&ks.length?ks.reduce((a,b)=>Math.abs(a-F)<=Math.abs(b-F)?a:b):null,point=groups.find(g=>g.k===atm),atmIV=point?.call!=null&&point?.put!=null?(point.call+point.put)/2:null;
+    const shape=equalDistanceSkew(groups.flatMap(g=>[{k:g.k,call:true,iv:g.call},{k:g.k,call:false,iv:g.put}]),F),net=values.some(r=>r.call)&&values.some(r=>!r.call)&&groups.every(g=>g.gex!==null)?total(values,F):null;
+    let flip=null,scan=false;
+    if(net!==null&&values.some(r=>r.oi>0)){
+      scan=true;let last=null;const roots=[];
+      for(let i=0;i<=80;i++){const f=F*(.85+.30*i/80),v=total(values,f);if(v===null||v===0)continue;
+        if(last&&Math.sign(last.v)!==Math.sign(v)){let l=last.f,r=f,s=Math.sign(last.v);for(let n=0;n<40;n++){const m=(l+r)/2,w=total(values,m);if(w===0){l=r=m;break;}if(Math.sign(w)===s)l=m;else r=m;}roots.push((l+r)/2);}
+        last={f,v};
+      }
+      if(roots.length)flip=roots.reduce((a,b)=>Math.abs(a-F)<=Math.abs(b-F)?a:b);
+    }
+    return {groups,atm,atmIV,net,flip,scan,...shape};
+  }
+
+  const model={stampMS,closeMS,cadence,underlying,series,choose,scenario,visibleHedge,fromCSV,totals,summaryOpt,riskShape,snapSpot,boardRows,boardCatalog,strikeBoard,boardSummary,dayChange,pcrHistory,sideChange,blackPrice,midpointIV,ivGex,equalDistanceSkew};
   if(typeof document==='undefined'){globalThis.siOptionModel=model;return;}
   const oldRows=optionRows,oldBoard=optionView,oldOverlays=overlays,oldAll=allTools;
   optionRows=function(sec,market,base){
     let safe=sec.filter(s=>{const u=underlying(s);return !u||!contract||u===contract.toUpperCase();}),meta=new Map(safe.map(s=>[String(s.secid),s]));
-    return oldRows(safe,market,base).filter(r=>dateOK(r.date)&&r.k>0).map(r=>({...r,seriesType:meta.get(r.id)?.series_type||''}));
+    const quotes=new Map();for(const r of market){const id=String(r.secid),old=quotes.get(id);if(old&&['openposition','voltoday','buy','bid','offer','last','theorprice','volatility','iv','openpositionchange'].some(k=>old[k]!==r[k]))throw Error('Противоречащие котировки SECID '+id);if(!old)quotes.set(id,r);}
+    return oldRows(safe,[...quotes.values()],base).filter(r=>dateOK(r.date)&&r.k>0).map(r=>({...r,seriesType:meta.get(r.id)?.series_type||'',seriesCode:seriesName(meta.get(r.id)?.series_code||meta.get(r.id)?.shortname)}));
   };
   const defaults={oi:false,gex:false,buy:false,sell:false,min:200,shock:1,F:null,source:'auto',oiType:'all',gexType:'all',oiKey:'auto',gexKey:'auto'};
   let configs=cache('opt.layers.v3',{});if(!configs||typeof configs!=='object'||Array.isArray(configs))configs={};
@@ -86,7 +238,7 @@
   const signed=x=>x==null?'—':(x>0?'+':'')+fmtShort(x);
   function choices(arr,v){return arr.map(([k,label])=>`<option value="${es(k)}"${v===k?' selected':''}>${es(label)}</option>`).join('');}
   function select(k,title,arr,v){return `<label>${title}<select id="opx-${k}">${choices(arr,v)}</select></label>`;}
-  const dname=s=>s.date+' · '+labels[s.type];
+  const dname=s=>(s.code?s.code+' · ':'')+s.date+' · '+labels[s.type]+(s.marketClass?' · '+s.marketClass:'');
   function available(){return snapshots.filter(s=>s.under===contract&&Array.isArray(s.rows)&&Number.isFinite(stampMS(s.at))).sort((a,b)=>b.at.localeCompare(a.at));}
   function selectSource(a,c,cut){return c.source==='auto'?a.find(s=>stampMS(s.at)<=cut):a.find(s=>s.at===c.source);}
   const chartEnd=()=>stampMS(bars[Math.min(first+span,limit)-1]?.t);
@@ -189,41 +341,163 @@
     const plots=[true,false].map(side=>{const points=clean.filter(r=>r.call===side).sort((a,b)=>a.k-b.k),col=side?'#3ad3be':'#ff8295';return `<polyline points="${points.map(r=>`${x(r.k)},${y(r.iv)}`).join(' ')}" fill="none" stroke="${col}" stroke-width="2"/>`+points.map(r=>`<circle cx="${x(r.k)}" cy="${y(r.iv)}" r="2.6" fill="${col}"><title>${side?'Call':'Put'} · ${fmt(r.k)} · IV ${fmt(r.iv)}%</title></circle>`).join('');}).join('');
     return `<svg role="img" aria-label="Улыбка волатильности: Call бирюзовый, Put розовый" viewBox="0 0 510 139" style="width:min(100%,680px);height:auto;display:block;margin:0 auto"><path d="M42 16v100h430" stroke="#707f97"/>${plots}<g fill="#aebbd3" font-family="Arial" font-size="10" stroke="none"><text x="3" y="26">${fmtShort(max)}%</text><text x="3" y="113">${fmtShort(min)}%</text><text x="45" y="133">${fmt(kMin)}</text><text x="467" y="133" text-anchor="end">${fmt(kMax)}</text></g></svg><p class="small">Страйк → · IV в % · Call бирюзовый, Put розовый. Точки из выбранного снимка, без подстановки IV.</p>`;
   }
-  optionView=function(){
-    let a=snapshots.filter(s=>s.under===contract),s=a[selection]||a[0];
-    if(!s){oldBoard();const file=id('optFile');if(file)customImport(file);if(id('board'))id('board').insertAdjacentHTML('beforeend','<p class="small">Архивный CSV: SNAPSHOT_AT (МСК), FUTURES_PRICE, SERIES_TYPE (W/M/Q) необязательны. Без SNAPSHOT_AT используется время импорта.</p>');return;}
-    const allDates=[...new Set(a.flatMap(s=>s.rows.map(r=>r.date)))].filter(dateOK).sort(),dateList=[...new Set(s.rows.map(r=>r.date))].filter(dateOK).sort(),now=stampMS(s.at);
-    const chosen=boardFilter==='expired'?allDates.filter(d=>closeMS(d)<=Date.now()):dateList.filter(d=>boardFilter==='all'||closeMS(d)>now);
-    if(boardFilter==='expired'&&chosen.length){let d=chosen.includes(expiry)?expiry:chosen.at(-1);if(!dateList.includes(d)){selection=a.findIndex(v=>v.rows.some(r=>r.date===d));expiry=d;return optionView();}expiry=d;}
-    if(chosen.length&&!chosen.includes(expiry))expiry=chosen[0];oldBoard();const file=id('optFile');if(file)customImport(file);
-    const target=id('optStatus');if(!target)return;
-    let seriesEl=id('expiry');seriesEl.innerHTML=choices(chosen.map(d=>[d,d]),expiry);seriesEl.disabled=!chosen.length;seriesEl.onchange=e=>{expiry=e.target.value;optionView();};
-    const sorted=a.slice().sort((x,y)=>x.at.localeCompare(y.at)),i=sorted.indexOf(s),days=[...new Set(sorted.map(s=>s.at.slice(0,10)))];
-    target.insertAdjacentHTML('beforebegin','<div class="band" id="opx-boardband">'+select('active','Каталог серий',[['all','Все из снимка'],['active','Активные в снимке'],['expired','Исторические из архива']],boardFilter)+btn('opx-prev','← Снимок')+select('date','Дата',days.map(d=>[d,d]),s.at.slice(0,10))+btn('opx-next','Снимок →')+btn('opx-panel','Слои графика')+'</div>');
-    function go(x){if(!x)return;selection=a.indexOf(x);if(boardFilter==='expired'&&!x.rows.some(r=>r.date===expiry)){expiry=x.rows.find(r=>closeMS(r.date)<=Date.now())?.date||'';if(!expiry)boardFilter='all';}optionView();}
-    id('opx-prev').disabled=i<=0;id('opx-next').disabled=i>=sorted.length-1;
-    id('opx-prev').onclick=()=>go(sorted[i-1]);id('opx-next').onclick=()=>go(sorted[i+1]);id('opx-date').onchange=e=>go(sorted.findLast(v=>v.at.startsWith(e.target.value)));
-    id('opx-active').onchange=e=>{boardFilter=e.target.value;optionView();};id('opx-panel').onclick=panel;
-    if(!chosen.length){id('board').innerHTML='<p>В этом снимке нет серий выбранного типа. Прошедшие экспирации можно посмотреть в ранее сохранённых снимках.</p>';return;}
-    const rows=s.rows.filter(r=>r.date===expiry);let stats=summaryOpt(rows,s.spot,s.at,expiry);
-    if(id('optCSV'))id('optCSV').onclick=()=>downloadCSV([['SECID','LASTTRADEDATE','STRIKE','OPTIONTYPE','OPENPOSITION','OPENPOSITIONCHANGE','VOLATILITY','THEORPRICE','LAST','BID','OFFER','VOLTODAY','SERIES_TYPE','SNAPSHOT_AT','FUTURES_PRICE','UNDERLYINGASSET'],...rows.map(r=>[String(r.id).replace(/[;\n\r]/g,' ').replace(/^[=+@-]/,"'$&"),r.date,r.k,r.call?'C':'P',r.oi,r.delta,r.iv,r.theory,r.last,r.bid,r.ask,r.volume,cadence(r),s.at,s.spot,contract])],contract+'-options');
-    target.insertAdjacentHTML('afterend','<div class="band" id="opx-stat">'+stats.map(([k,x])=>`<span>${k} <b>${fmtShort(x)}</b></span>`).join(' ')+'</div>');
-    const top=id('board').querySelector('.band');if(!top)return;
-    id('pushOpts').onclick=()=>{let c=conf(),sets=series(rows),set=sets[0];if(!set)return;c.source=s.at;c.oi=true;c.oiKey=set.key;c.oiType='all';optLines=[];save();page.selectedIndex=0;renderPage();notify('Уровни ОИ · '+set.date+' · с '+s.at+' МСК');};
-    if(setsCount(rows)>1)id('pushOpts').onclick=panel;
-    top.insertAdjacentHTML('beforeend',btn('opx-history','Визуал ист.'));
-    for(let i=0;i<6;i++)id('o'+i)?.addEventListener('click',()=>{historyOpen=false;},true);
-    id('opx-history').onclick=()=>{historyOpen=true;optionView();};
-    if(historyOpen){top.querySelectorAll('button.active').forEach(b=>b.classList.remove('active'));id('opx-history').classList.add('active');visualHistory(a,s);}
-    else if(optTab===1){const dates=sorted.filter(x=>x.rows.some(r=>r.date===expiry)),j=dates.indexOf(s);
-      top.insertAdjacentHTML('afterend',`<div class="band"><label>Снимок <input type="range" id="opx-range" aria-label="Время снимка" min="0" max="${dates.length-1}" value="${j}" ${dates.length<2?'disabled':''}></label><span>${es(s.at)} МСК</span></div>`);id('opx-range').onchange=e=>go(dates[+e.target.value]);}
-    else if(optTab===4){
-      id('optData').insertAdjacentHTML('beforeend',smile(rows)+'<div class="band" id="opx-shape"></div><p class="small">Skew 25Δ = IV Put − IV Call (п.п.), интерполяция по дельте только между доступными вне-денежными котировками. Gamma flip: ближайшая смена знака суммарного сценарного GEX по сетке ±15% цены, при неизменных IV по страйкам и ОИ. Не наблюдаемая позиция дилеров.</p>');
-      const shape=()=>{let v=riskShape(rows,n(id('spot').value),s.at,expiry);id('opx-shape').textContent='Skew 25Δ: '+(v.skew===null?'нет двух сторон с покрытием 25Δ':signed(v.skew)+' п.п.')+' · Gamma flip: '+(v.flip!==null?fmtShort(v.flip):v.scan?'смены знака на сетке нет':'недостаточно данных');};
-      id('calcOpt').addEventListener('click',shape);shape();
+
+  // A board of saved snapshots; neither chart history nor a daily volume is an
+  // option order tape. Modal visualizations do not alter the chart's feed.
+  let boardContext={ticker:null,filter:'active',key:null,at:null,page:0};
+  const sourceLabel=s=>s?.source==='MOEX'?'Снимок ответа MOEX':s?.source==='CSV'?'Пользовательский CSV':'Сохранённый снимок (источник не указан)';
+  const nowStamp=()=>new Date(Date.now()+10800000).toISOString().slice(0,19).replace('T',' ');
+  const capSnapshots=60;
+  function persistSnapshot(data,k,at,spot,source){
+    if(!Number.isFinite(stampMS(at))||stampMS(at)>Date.now())throw Error('Время снимка не может быть в будущем.');
+    if(!data.length||data.length>5000)throw Error('Допустимо от 1 до 5000 строк опционов в снимке.');
+    const seen=new Map();for(const r of data){if(!cleanRow(r))throw Error('Некорректная серия или инструмент в снимке.');const old=seen.get(r.id);if(old&&JSON.stringify(old)!==JSON.stringify(r))throw Error('Противоречащие строки одного SECID в снимке.');if(!old)seen.set(r.id,r);}data=[...seen.values()];
+    const bar=bars.findLast(b=>stampMS(b.t)<=stampMS(at)),age=bar?stampMS(at)-stampMS(bar.t):Infinity;
+    const snap={under:k,at,spot:spot!=null?spot:age<=300000?bar.p:null,spotAt:spot!=null?at:age<=300000?bar.t:null,spotKind:spot!=null?'explicit':age<=300000?'chart-close':null,source,rows:data};
+    if(JSON.stringify(snap).length>2_500_000)throw Error('Снимок превышает предел локального хранения.');
+    let next=[snap,...snapshots.filter(s=>s.under!==k||stampMS(s.at)!==stampMS(at))].sort((a,b)=>stampMS(b.at)-stampMS(a.at)).slice(0,capSnapshots);
+    while(next.length>1&&JSON.stringify(next).length>2_500_000)next.pop();
+    if(!next.includes(snap))throw Error('Снимок старше доступного лимита; экспортируйте историю перед импортом.');
+    snapshots=next;storeLocal('options',snapshots);
+    boardContext={ticker:k,filter:'all',key:null,at:snap.at};
+    selection=snapshots.filter(s=>s.under===k).indexOf(snap);expiry='';
+    optionView();
+  }
+  loadOptions=async function(){
+    if(!online)return connection();const target=id('optStatus'),k=contract;
+    try{
+      target.textContent='Получаю серии MOEX…';const {securities,marketdata}=await request('options',k);
+      if(k!==contract||id('optStatus')!==target||page.selectedIndex!==3)return;
+      if(!Array.isArray(securities)||!Array.isArray(marketdata))throw Error('MOEX не вернула опционную доску.');
+      // The market endpoint may return a whole underlying family. Never
+      // relabel another/unknown expiry's options as the chosen future.
+      const exact=securities.filter(r=>underlying(r)===k.toUpperCase()),rows=optionRows(exact,marketdata,k.slice(0,2));
+      if(!rows.length)throw Error('Нет строк с подтверждённым базовым контрактом '+k+'. Проверьте подписку или импортируйте собственный снимок.');
+      persistSnapshot(rows,k,nowStamp(),null,'MOEX');
+    }catch(e){if(id('optStatus')===target)target.textContent=e.message;}
+  };
+  function importBoard(file){
+    file.onchange=async e=>{const f=e.target.files?.[0],k=contract,target=id('optStatus');if(!f)return;
+      try{if(f.size>2_500_000)throw Error('CSV должен быть до 2,5 МБ.');
+        const parsed=fromCSV(await f.text(),k);if(k!==contract||id('optStatus')!==target||page.selectedIndex!==3)return;
+        persistSnapshot(optionRows(parsed.rows,parsed.rows,k.slice(0,2)),k,parsed.at||nowStamp(),parsed.spot,'CSV');
+      }catch(e){if(id('optStatus')===target)target.textContent=e.message;}};
+  }
+  const formatDate=s=>s?s.slice(0,10):'—';
+  const seriesLabel=s=>dname(s)+' · '+s.snapshots.length+' сн.';
+  const allBoard=()=>boardCatalog(snapshots,contract);
+  const byKey=(catalog,key)=>catalog.find(s=>s.key===key);
+  const byAt=(info,t)=>info?.snapshots.find(s=>s.at===t);
+  const btnDisabled=(name,title,disabled)=>'<button type="button" id="'+name+'" '+(disabled?'disabled':'')+'>'+es(title)+'</button>';
+  const safeSpan=(s,title)=>'<span title="'+es(title)+'">'+es(s)+'</span>';
+  function spark(points,color='#54c9ff',title='Динамика',width=110,height=27){
+    const val=points.filter(p=>p.v!==null&&Number.isFinite(p.v)),domain=val.map(p=>p.v);
+    if(!domain.length)return '<span class="small">—</span>';
+    let lo=Math.min(...domain),hi=Math.max(...domain),nodes=[],prev=null;
+    const t0=stampMS(points[0]?.at),t1=stampMS(points.at(-1)?.at);
+    for(const [i,p] of points.entries()){
+      if(p.v===null||!Number.isFinite(p.v)){prev=null;continue;}
+      const x=3+(Number.isFinite(t0)&&t1>t0?(stampMS(p.at)-t0)/(t1-t0):i/Math.max(1,points.length-1))*(width-6),y=height-3-(hi===lo?.5:(p.v-lo)/(hi-lo))*(height-6);
+      if(prev)nodes.push('<line x1="'+prev[0]+'" y1="'+prev[1]+'" x2="'+x+'" y2="'+y+'" stroke="'+color+'" stroke-width="1.5"/>');
+      nodes.push('<circle cx="'+x+'" cy="'+y+'" r="1.8" fill="'+color+'"><title>'+es(p.at+': '+fmtShort(p.v))+'</title></circle>');prev=[x,y];
     }
-    else if(optTab===5)id('optData').insertAdjacentHTML('afterbegin','<p>Крупные заявки и заявки на отдельной свече требуют исходной ленты заявок по опционам. Дневной объём их не заменяет.</p>');
-    if(optTab===0&&!historyOpen)id('optData').insertAdjacentHTML('beforeend','<p class="small">PCR = Put / Call. Max Pain: страйк с минимальной суммарной внутренней стоимостью по ОИ (при равенстве показан меньший). ATM: ближайший страйк к цене фьючерса в снимке. Для неполных полей выводится прочерк. Снимки хранятся в этом браузере; у архивного CSV можно задать SNAPSHOT_AT (МСК), FUTURES_PRICE и SERIES_TYPE (W/M/Q).</p>');
+    return '<svg role="img" aria-label="'+es(title)+'" viewBox="0 0 '+width+' '+height+'" style="width:'+width+'px;max-width:100%;height:auto;vertical-align:middle">'+nodes.join('')+'</svg>';
+  }
+  function historyStats(points){
+    const valid=points.map(p=>p.v).filter(v=>v!==null&&Number.isFinite(v));
+    return {start:points[0]?.v??null,end:points.at(-1)?.v??null,min:valid.length?Math.min(...valid):null,max:valid.length?Math.max(...valid):null};
+  }
+  function boardTable(info,s){
+    const all=strikeBoard(info,s),pages=Math.max(1,Math.ceil(all.length/100));boardContext.page=Math.max(0,Math.min(pages-1,boardContext.page||0));
+    const rows=all.slice(boardContext.page*100,(boardContext.page+1)*100),p=snapSpot(s),near=p.f?all.reduce((a,b)=>!a||Math.abs(b.k-p.f)<Math.abs(a.k-p.f)?b:a,null)?.k:null;
+    return '<div class="band">'+btnDisabled('opt-page-prev','← Страйки',boardContext.page===0)+'<span>Страйков '+all.length+' · страница '+(boardContext.page+1)+'/'+pages+'</span>'+btnDisabled('opt-page-next','Страйки →',boardContext.page+1>=pages)+'</div><div class="scroll"><table><thead><tr>'+['Call ОИ','Δ Call','История Call','Страйк','История Put','Δ Put','Put ОИ'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr'+(r.k===near?' style="background:#334254"':'')+'><td>'+fmtShort(r.call.oi)+'</td><td style="color:'+(r.call.delta>0?'#62d4ba':r.call.delta<0?'#fa899c':'inherit')+'">'+signed(r.call.delta)+'</td><td>'+spark(r.call.history,'#49cdb9','История Call ОИ')+'</td><td><b>'+fmtShort(r.k)+'</b></td><td>'+spark(r.put.history,'#e995a6','История Put ОИ')+'</td><td style="color:'+(r.put.delta>0?'#62d4ba':r.put.delta<0?'#fa899c':'inherit')+'">'+signed(r.put.delta)+'</td><td>'+fmtShort(r.put.oi)+'</td></tr>').join('')+'</tbody></table></div>';
+  }
+  function spotText(p){
+    return p.f===null?'Цена фьючерса не подтверждена к снимку.':('Цена '+contract+' '+fmtShort(p.f)+' · '+(p.exact?'задана в снимке':'ближайшее предшествующее закрытие/отметка, приближение')+' · '+p.at+' МСК');
+  }
+  function profile(info,s,mode='oi',change=null){
+    const d=change||{rows:[...indexStrikes(boardRows(s,info.key)).entries()].map(([k,a])=>({k,call:sideTotal(a[0],'oi'),put:sideTotal(a[1],'oi')})).sort((a,b)=>a.k-b.k),spot:snapSpot(s)};
+    const values=d.rows.flatMap(r=>[r.call,r.put]).filter(v=>v!==null),max=Math.max(1,...values.map(Math.abs)),p=d.spot;
+    if(!d.rows.length)return '<p>Нет записанных страйков.</p>';
+    const nearest=p.f?d.rows.reduce((a,b)=>!a||Math.abs(b.k-p.f)<Math.abs(a.k-p.f)?b:a,null)?.k:null;
+    const plot=(v,color)=>v===null?'<span>—</span>':mode==='delta'?'<div style="display:inline-block;width:68%;height:12px;position:relative;background:#27384b;vertical-align:middle"><i style="position:absolute;left:50%;height:100%;width:1px;background:#a5b8ca"></i><b style="position:absolute;height:80%;top:10%;background:'+ (v<0?'#fa899c':'#62d4ba')+';left:'+(v<0?50-Math.abs(v)/max*50:50)+'%;width:'+Math.abs(v)/max*50+'%"></b></div> '+signed(v):'<div style="display:inline-block;width:'+Math.abs(v)/max*65+'%;height:10px;background:'+color+';vertical-align:middle"></div> '+fmtShort(v);
+    return '<p>'+es(spotText(p))+'</p><div class="scroll"><table><thead><tr><th>Call '+(mode==='delta'?'ΔОИ':'ОИ')+'</th><th>Страйк</th><th>Put '+(mode==='delta'?'ΔОИ':'ОИ')+'</th></tr></thead><tbody>'+d.rows.slice().sort((a,b)=>b.k-a.k).map(r=>'<tr'+(r.k===nearest?' style="background:#334254" title="Ближайший страйк к цене фьючерса"':'')+'><td style="min-width:120px">'+plot(r.call,'#49cdb9')+'</td><td>'+fmtShort(r.k)+'</td><td style="min-width:120px">'+plot(r.put,'#e995a6')+'</td></tr>').join('')+'</tbody></table></div>';
+  }
+  function modalNav(info,s,prefix='opv'){
+    const a=info.snapshots,i=a.indexOf(s),days=[...new Set(a.map(x=>formatDate(x.at)))];
+    return '<div class="band">'+btnDisabled(prefix+'-prev','← Раньше',i<=0)+'<label>Снимок <input id="'+prefix+'-range" type="range" min="0" max="'+Math.max(0,a.length-1)+'" step="1" value="'+i+'" '+(a.length<2?'disabled':'')+'></label>'+btnDisabled(prefix+'-next','Позже →',i>=a.length-1)+select(prefix+'-date','На дату',days.map(d=>[d,d]),formatDate(s.at))+btnDisabled(prefix+'-latest','Последние',i===a.length-1)+'</div><p>Снимок '+es(s.at)+' МСК · '+(i+1)+' / '+a.length+' · '+es(sourceLabel(s))+'</p>';
+  }
+  function bindModalNav(info,s,refresh,prefix='opv'){
+    const a=info.snapshots,i=a.indexOf(s);
+    id(prefix+'-prev').onclick=()=>refresh(a[i-1]);id(prefix+'-next').onclick=()=>refresh(a[i+1]);
+    id(prefix+'-range').onchange=e=>refresh(a[+e.target.value]);id(prefix+'-latest').onclick=()=>refresh(a.at(-1));
+    id('opx-'+prefix+'-date').onchange=e=>refresh(a.findLast(v=>formatDate(v.at)===e.target.value));
+  }
+  function profileDialog(initial,s,history=false){
+    const catalog=allBoard(),available=history?catalog:[initial];
+    if(!available.length){dialog('История ОИ опционов','<p>Нет сохранённых снимков опционных серий. Импортируйте архивный CSV. Данные не запрашиваются и не реконструируются автоматически.</p>');return;}
+    let current=available.find(v=>v.key===initial?.key)||available.at(-1);
+    function render(selected){
+      const a=current.snapshots;selected=a.includes(selected)?selected:a.at(-1);
+      const chooseSeries=history?'<div class="band">'+select('vis-series','Архивная серия',available.map(x=>[x.key,seriesLabel(x)+' · '+(x.active?'активная по дате':'истекшая по дате')+' · снимки доступны']),current.key)+'</div>':'';
+      dialog(history?'История ОИ опционов · по снимкам':'Профиль открытого интереса · по страйкам',chooseSeries+modalNav(current,selected)+profile(current,selected)+'<p class="small">Отсутствующие поля показаны прочерком. Никаких реконструкций из свечей.</p>',true);
+      bindModalNav(current,selected,render);
+      if(history)id('opx-vis-series').onchange=e=>{current=byKey(available,e.target.value);render(current.snapshots.at(-1));};
+    }
+    render(s);
+  }
+  function deltaDialog(info,s){
+    const dates=[...new Set(info.snapshots.map(x=>formatDate(x.at)))],initial=formatDate(s.at);
+    function render(day){const i=dates.indexOf(day),d=dayChange(info,day);
+      dialog('ΔОИ день · '+seriesLabel(info),'<div class="band">'+btnDisabled('day-prev','← День',i<=0)+select('delta-date','Дата',dates.map(d=>[d,d]),day)+btnDisabled('day-next','День →',i>=dates.length-1)+'</div><p>'+es(d.first||'—')+' → '+es(d.last||'—')+' МСК · '+d.count+' сохранённых снимков.</p><p>Δ от первого до последнего сохранённого снимка выбранной календарной даты МСК. Не обязательно полная торговая сессия; если снимок один, Δ неизвестна. Красный — сокращение ОИ, зелёный — рост.</p>'+profile(info,s,'delta',d),true);
+      id('day-prev').onclick=()=>render(dates[i-1]);id('day-next').onclick=()=>render(dates[i+1]);id('opx-delta-date').onchange=e=>render(e.target.value);
+    }render(initial);
+  }
+  function ivSmile(groups,F){
+    const entries=groups.flatMap(g=>[['call',g.k,g.call],['put',g.k,g.put]]).filter(x=>x[2]!==null);
+    if(!entries.length)return '<p>Нет подтверждённых двусторонних котировок для IV.</p>';
+    const ks=groups.map(r=>r.k),lo=Math.min(...ks),hi=Math.max(...ks),vol=entries.map(x=>x[2]),v0=Math.min(...vol),v1=Math.max(...vol);
+    const x=k=>42+(k-lo)/(hi-lo||1)*440,y=v=>115-(v-v0)/(v1-v0||1)*91;
+    let marker=F>=lo&&F<=hi?'<line x1="'+x(F)+'" y1="13" x2="'+x(F)+'" y2="116" stroke="#f0c77c" stroke-dasharray="4 3"><title>Фьючерс '+fmtShort(F)+'</title></line>':'';
+    const plots=['call','put'].map(side=>{const col=side==='call'?'#49cdb9':'#e995a6';let prev=null;return groups.map(g=>{const v=g[side];if(v===null){prev=null;return '';}const q=[x(g.k),y(v)],line=prev?'<line x1="'+prev[0]+'" y1="'+prev[1]+'" x2="'+q[0]+'" y2="'+q[1]+'" stroke="'+col+'"/>':'';prev=q;return line+'<circle cx="'+q[0]+'" cy="'+q[1]+'" r="2.8" fill="'+col+'"><title>'+side+' '+fmtShort(g.k)+' · '+fmtShort(v)+'%</title></circle>';}).join('');}).join('');
+    return '<svg role="img" aria-label="Улыбка IV Call и Put" viewBox="0 0 510 140" style="width:min(100%,760px);height:auto"><path d="M40 14v104h445" stroke="#75849b" fill="none"/>'+marker+plots+'<g fill="#aebbd3" font-family="Arial" font-size="10"><text x="0" y="25">'+fmtShort(v1)+'%</text><text x="0" y="116">'+fmtShort(v0)+'%</text><text x="42" y="134">'+fmtShort(lo)+'</text><text x="480" y="134" text-anchor="end">'+fmtShort(hi)+'</text></g></svg><p><span style="color:#49cdb9">Call IV</span> · <span style="color:#e995a6">Put IV</span> · жёлтая линия = цена фьючерса (если в диапазоне).</p>';
+  }
+  function gexPlot(groups,F){
+    const max=Math.max(1e-12,...groups.map(g=>Math.abs(g.gex??0))),near=F>0?groups.reduce((a,b)=>!a||Math.abs(b.k-F)<Math.abs(a.k-F)?b:a,null)?.k:null;
+    return '<div class="scroll"><table><thead><tr><th>Страйк</th><th>Сценарий GEX · фьючерсов на 1 пункт</th></tr></thead><tbody>'+groups.slice().reverse().map(g=>'<tr'+(g.k===near?' style="background:#334254"':'')+'><td>'+fmtShort(g.k)+'</td><td>'+ (g.gex===null?'—':'<div style="width:60%;min-width:120px;height:12px;position:relative;display:inline-block;background:#27384b;vertical-align:middle"><i style="position:absolute;left:50%;height:100%;width:1px;background:#a5b8ca"></i><b style="position:absolute;top:10%;height:80%;background:'+(g.gex<0?'#fa899c':'#62d4ba')+';left:'+(g.gex<0?50-Math.abs(g.gex)/max*50:50)+'%;width:'+Math.abs(g.gex)/max*50+'%"></b></div> '+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:6}).format(g.gex))+'</td></tr>').join('')+'</tbody></table></div>';
+  }
+  function ivDialog(info,s){
+    function render(selected){
+      const rows=boardRows(selected,info.key)||[],p=snapSpot(selected),m=ivGex(rows,p.f,selected.at,info.date),
+        curve=daySnapshots(info,formatDate(selected.at),selected).map(o=>({at:o.at,v:atmIVOnly(boardRows(o,info.key)||[],snapSpot(o).f,o.at,info.date)}));
+      const fine=x=>x===null?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:6}).format(x);
+      dialog('IV / GEX · '+seriesLabel(info),modalNav(info,selected)+'<p>'+es(spotText(p))+'</p><div class="band"><span>ATM IV <b>'+fmtShort(m.atmIV)+(m.atmIV===null?'':'%')+'</b> '+spark(curve,'#54c9ff','ATM IV по снимкам дня',135,34)+'</span><span>Skew Put − Call <b>'+fmtShort(m.skew)+(m.skew===null?'':' п.п.')+'</b> (расстояние '+fmtShort(m.distance)+')</span><span>Net GEX <b>'+fine(m.net)+'</b> / пункт</span><span>Gamma flip <b>'+fmtShort(m.flip)+'</b>'+ (m.scan&&m.flip===null?' (смены знака в сетке нет)':'')+'</span></div><p>IV: Black-76, ставка 0, средняя действительных положительных Bid и Offer, время до 18:45 МСК в дату экспирации — соглашение модели. Без двусторонних котировок, времени или цены результата нет. Skew — IV Put − IV Call на ближайшем общем расстоянии от фьючерса; интерполируем только внутри покрытия. GEX — условная гамма × ОИ × знак (+Call, −Put), 1 опцион = 1 фьючерс; контракты на 1 пункт, не наблюдаемые позиции ММ. Gamma flip — поиск в ±15% при фиксированных IV и ОИ.</p>'+ivSmile(m.groups,p.f)+gexPlot(m.groups,p.f),true);
+      bindModalNav(info,selected,render);
+    }render(s);
+  }
+  optionView=function(){
+    if(boardContext.ticker!==contract)boardContext={ticker:contract,filter:'active',key:null,at:null};
+    const catalog=allBoard(),filter=boardContext.filter;
+    const a=catalog.filter(x=>filter==='all'||filter==='active'?filter==='all'||x.active:!x.active);
+    const info=byKey(a,boardContext.key)||a[0],s=byAt(info,boardContext.at)||info?.snapshots.at(-1),latest=info?.snapshots.at(-1);
+    if(info){boardContext.key=info.key;boardContext.at=s.at;expiry=info.date;selection=snapshots.filter(x=>x.under===contract).indexOf(s);}
+    const days=info?[...new Set(info.snapshots.map(x=>formatDate(x.at)))]:[],i=info?.snapshots.indexOf(s)??-1;
+    const exists=!!s;
+    workspace.innerHTML='<div class="band"><b>'+es(contract)+' · Опционная доска</b>'+select('catalog','Каталог',[['active','Активные'],['expired','История'],['all','Все сохранённые']],filter)+select('series','Серия',info?a.map(x=>[x.key,seriesLabel(x)]):[['','— нет серий —']],info?.key||'')+actionBtn('getOpts',online?'Загрузить MOEX':'Подключить AlgoPack')+btn('uploadOpts','Импорт CSV')+'<input type="file" id="optFile" hidden accept=".csv">'+btn('strategy','Конструкция')+btn('opx-panel','Слои графика')+'</div><p id="optStatus" role="status"></p><div class="band">'+btnDisabled('opt-visual','Визуал',!exists)+btn('opt-visual-hist','Визуал ист.')+btnDisabled('opt-delta','ΔОИ день',!exists)+btnDisabled('opt-iv','IV / GEX',!exists)+btn('opt-walls','Крупные заявки ↗')+btn('opt-flow','Заявки на свече ↗')+btnDisabled('optCSV','CSV выбранного снимка',!exists)+'</div><div id="board"></div>';
+    id('getOpts').onclick=loadOptions;id('uploadOpts').onclick=()=>id('optFile').click();importBoard(id('optFile'));id('strategy').onclick=strategy;id('opx-panel').onclick=panel;
+    id('opx-series').disabled=!exists;
+    id('opx-catalog').onchange=e=>{boardContext.filter=e.target.value;boardContext.key=boardContext.at=null;boardContext.page=0;optionView();};
+    id('opx-series').onchange=e=>{boardContext.key=e.target.value;boardContext.at=null;boardContext.page=0;optionView();};
+    const unavailable=title=>dialog(title,'<p>Раздел недоступен: нет подтверждённой ленты заявок по опционам и привязки к свече. Снимки ОИ, Bid/Offer и дневной объём не являются лентой заявок; подставлять их нельзя.</p>');
+    id('opt-walls').onclick=()=>unavailable('Крупные заявки');id('opt-flow').onclick=()=>unavailable('Заявки на свече');
+    id('opt-visual-hist').onclick=()=>profileDialog(info,s,true);
+    if(!exists){id('board').innerHTML='<div class="empty"><h3>Нет сохранённых серий выбранного каталога</h3><p>Загрузите доступный снимок MOEX или импортируйте свой CSV. История — только ранее сохранённые или импортированные снимки; активные/истекшие определены по календарной дате экспирации, не статусу биржи. Поля STRIKE, OPTIONTYPE, LASTTRADEDATE; для истории SNAPSHOT_AT МСК, FUTURES_PRICE, SERIES_TYPE, UNDERLYINGASSET, SECID. Локальный предел: '+capSnapshots+' снимков и 2,5 МБ.</p></div>';return;}
+    const r=boardRows(s,info.key)||[],p=snapSpot(s),sum=boardSummary(r,p.f,s.at,info.date),hist=pcrHistory(info,s),stats=historyStats(hist),sumLatest=boardSummary(boardRows(latest,info.key)||[],snapSpot(latest).f,latest.at,info.date);
+    id('board').innerHTML='<p><b>'+es(seriesLabel(info))+'</b> · диапазон '+es(info.snapshots[0].at)+' → '+es(latest.at)+' МСК</p>'+modalNav(info,s,'main-opt')+'<div class="band"><span>Выбранный ОИ <b>'+es(s.at)+' МСК</b></span><span>Последний сохранённый <b>'+es(latest.at)+' МСК</b> · Call '+fmtShort(sumLatest.call)+' / Put '+fmtShort(sumLatest.put)+'</span><span>'+es(spotText(p))+'</span></div><div class="band"><span>PCR ОИ <b>'+fmtShort(sum.pcrOI)+'</b> '+spark(hist,'#54c9ff','PCR ОИ в течение даты',135,30)+' Начало → конец '+fmtShort(stats.start)+' → '+fmtShort(stats.end)+'; min/max '+fmtShort(stats.min)+' / '+fmtShort(stats.max)+'</span><span>PCR объём <b>'+fmtShort(sum.pcrVolume)+'</b></span><span>Max Pain <b>'+fmtShort(sum.pain)+'</b></span><span>ATM <b>'+fmtShort(sum.atm)+'</b></span><span>Σ ОИ Call <b>'+fmtShort(sum.call)+'</b> / Put <b>'+fmtShort(sum.put)+'</b></span><span>До эксп. <b>'+fmtShort(sum.days)+'</b> дн.</span></div>'+boardTable(info,s)+'<p class="small">Δ к предыдущему сохранённому снимку именно этой серии; если отсутствует ОИ или изменились SECID стороны, Δ неизвестна. История и дневной PCR показаны до выбранного снимка, без заполнения пропусков. Подтверждённая цена для ATM — не позднее 5 мин. от снимка; время экспирации 18:45 МСК — расчётное соглашение. Никаких реальных рыночных данных в комплекте публичной версии.</p>';
+    id('opt-page-prev').onclick=()=>{boardContext.page--;optionView();};id('opt-page-next').onclick=()=>{boardContext.page++;optionView();};
+    bindModalNav(info,s,next=>{if(next){boardContext.at=next.at;optionView();}},'main-opt');
+    id('opt-visual').onclick=()=>profileDialog(info,s);id('opt-delta').onclick=()=>deltaDialog(info,s);id('opt-iv').onclick=()=>ivDialog(info,s);
+    id('optCSV').onclick=()=>downloadCSV([['SECID','LASTTRADEDATE','STRIKE','OPTIONTYPE','OPENPOSITION','OPENPOSITIONCHANGE','VOLATILITY','THEORPRICE','LAST','BID','OFFER','VOLTODAY','SERIES_TYPE','SERIES_CODE','SNAPSHOT_AT','FUTURES_PRICE','UNDERLYINGASSET'],...r.map(v=>[String(v.id).replace(/[;\n\r]/g,' ').replace(/^[=+@-]/,"'$&"),v.date,v.k,v.call?'C':'P',v.oi,v.delta,v.iv,v.theory,v.last,v.bid,v.ask,v.volume,cadence(v),v.seriesCode||'',s.at,p.exact?p.f:'',contract])],contract+'-options');
   };
   const setsCount=r=>series(r).length;
   allTools=function(){oldAll();const b=id('act10');if(b)b.onclick=panel;};

@@ -80,11 +80,13 @@ function draw(){
  const marksV21=globalThis.siParticipantMarkersV21, mf=marksV21?.frame(contract,bars,first,Math.min(first+span,limit),tf,!id('replay').hidden,raw);
  const railTop=W<650?50:53, railHeight=mf&&Y>=150?Math.min(72,Math.max(40,Math.floor((Y-80-railTop)/4)*4)):0;
  if(railHeight)T=Math.max(T,railTop+railHeight+7);
+ const approx=globalThis.siClusterParityV24?.approxFrame(contract,bars,first,Math.min(first+span,limit),tf,!id('replay').hidden,raw),approxRail=approx&&Y-T>=52?{top:T,height:16}:null;if(approxRail)T+=16;
  id('zoom').style.bottom=(H-Y+8)+'px';id('tabs').style.top=Y+5+'px';
  const mx=Math.max(...view.map(b=>b.h)),mn=Math.min(...view.map(b=>b.l)),pad=Math.max(priceStep()*2,(mx-mn)*.09);hi=mx+pad;lo=mn-pad*1.7;
  const riskV15=globalThis.siRiskOverlayV15,nativeV15=riskV15?.chartContext();
  syncPriceContextV17();
  const fitV15=nativeV15&&riskV15.priceBounds(lo,hi,nativeV15);if(fitV15){lo=fitV15.lo;hi=fitV15.hi;}else if(manualYV17){lo=manualYV17.lo;hi=manualYV17.hi;}
+ const rpBounds=globalThis.siRiskPlanUI?.bounds(lo,hi);if(rpBounds){lo=rpBounds.lo;hi=rpBounds.hi;}
  px=i=>(i-first+.5)*dx;py=p=>T+(hi-p)/(hi-lo)*(Y-T);ix=x=>clamp(first+Math.floor(x/dx),first,first+span-1);price=y=>roundP(hi-(y-T)/(Y-T)*(hi-lo));
  ctx.clearRect(0,0,W,H);box(0,Y,W,H-Y,'#171c2a');
  let inc=(hi-lo)/Math.max(2,Math.floor((Y-T)/55)),pow=10**Math.floor(Math.log10(inc));inc=Math.max(priceStep(),pow*[1,2,2.5,5,10].find(v=>v*pow>=inc));
@@ -119,9 +121,11 @@ function draw(){
  riskFrameV15?.over();overlays(view);for(let m of marks)paint(m);if(drag?.mark)paint(drag.mark);ctx.restore();ctx.restore();
  if(fyFrame)dual.paint(ctx,fyFrame,{width:X,step:dx,g:dualGeometry,selected:pointer?ix(pointer.x)-first:-1});
  if(railHeight)marksV21.paint(ctx,mf,{width:X,top:railTop,height:railHeight,step:dx,selected:pointer?ix(pointer.x)-first:-1});
+ if(approxRail)globalThis.siClusterParityV24.paintApprox(ctx,approx,{width:X,step:dx,...approxRail,selected:pointer?ix(pointer.x)-first:-1});
  let s=color(last.p-last.o);const lastYV17=py(last.p);if(lastYV17>=priceTopV17&&lastYV17<=Y){line(0,lastYV17,X,lastYV17,s,1,[3,3]);ctx.save();ctx.beginPath();ctx.rect(X,0,W-X,Y);ctx.clip();axis(lastYV17,fmt(last.p),s===up?'#168f86':'#d44657');ctx.restore();}
+ globalThis.siRiskPlanUI?.paint();
  if(pointer&&!drag){let x=px(ix(pointer.x)),y=pointer.y;line(x,0,x,B,'#77819b',1,[4,4]);
- if(y<Y&&!(railHeight&&y>=railTop&&y<=railTop+railHeight)){line(0,y,X,y,'#77819b',1,[4,4]);axis(y,fmt(price(y)),'#48546d')}
+ if(y<Y&&!(railHeight&&y>=railTop&&y<=railTop+railHeight)&&!(approxRail&&y>=approxRail.top&&y<approxRail.top+approxRail.height)){line(0,y,X,y,'#77819b',1,[4,4]);axis(y,fmt(price(y)),'#48546d')}
  let xx=clamp(x,50,X-50);box(xx-50,B,100,23,'#414d67');text(dt(sel.t),xx,H-12,'white','center')}
  id('ohlc').innerHTML='<b>'+contract+' · '+({5:'5М',15:'15М',30:'30М',60:'1Ч',240:'4Ч',1440:'1Д'})[tf]+'</b><span style="color:'+color(sel.p-sel.o)+'">'+['О','В','Н','З'].map((l,i)=>l+' '+[sel.o,sel.h,sel.l,sel.p][i]).join(' &nbsp; ')+'</span><span class="extra" style="color:'+color(sel.p-sel.o)+'">'+sg(roundP(sel.p-sel.o))+' ('+nfmt((sel.p/sel.o-1)*100)+'%)</span>';
  id('legend').innerHTML='Метки ▾ &nbsp; '+(marksV21?.enabled.some(Boolean)?(tf!==5?'ФИЗ/ЮР: выберите 5М':(small?'○ ЮР · □ ФИЗ':marksV21.legend)):'ФИЗ/ЮР: выключены');
@@ -131,6 +135,7 @@ function draw(){
  const hitRow=railHeight&&pointer.y>=railTop&&pointer.y<railTop+railHeight?Math.floor((pointer.y-railTop)/(railHeight/4)):null;
  if(fyFrame&&pointer.y>=dualGeometry.top){tip.innerHTML=dual.detail(fyFrame.points[ix(pointer.x)-first]);}
  else if(mf){const detail=marksV21.detail(mf.points[ix(pointer.x)-first],hitRow);tip.innerHTML=hitRow!==null?detail:tip.innerHTML+'<hr>'+detail;}
+ if(approxRail&&pointer.y>=approxRail.top&&pointer.y<approxRail.top+approxRail.height){tip.innerHTML+=globalThis.siClusterParityV24.approxDetail(approx[ix(pointer.x)-first]);}
  tip.style.maxWidth=Math.max(100,Math.min(340,W-18))+'px';tip.style.whiteSpace='normal';tip.style.fontSize='12px';tip.style.lineHeight='1.34';tip.style.left=clamp(pointer.x+(pointer.x>X/2?-tip.offsetWidth-18:18),4,W-tip.offsetWidth-5)+'px';tip.style.top=clamp(pointer.y-70,3,Math.max(3,H-tip.offsetHeight-6))+'px'}
 }
 function paint(m){
@@ -298,6 +303,7 @@ id('legend').onclick=()=>menu('clusters');
 function closeMenu(){panel.hidden=true;popup='';buttons()}
 function tool(k){closeMenu();active=active===k?'':k;buttons();if(active)notify(active==='level'?'Коснись графика на нужной цене':'Протяни от начальной до конечной точки')}
 function menu(k){
+ if(k==='risk'&&globalThis.siRiskPlanUI)return globalThis.siRiskPlanUI.open();
  if(!bars.length&&k!=='archive')return;if(popup===k)return closeMenu();closeMenu();pause();pointer=null;draw();
  if(k==='level')return levelsMenu();if(k==='history'){replay(id('replay').hidden);return}
  if(['rect','ruler','level'].includes(k))return tool(k);
