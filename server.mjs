@@ -1,4 +1,4 @@
-// Si Cluster v20 local transport. Node built-ins only. Serve on one literal loopback origin.
+// Si Cluster v21 local transport. Node built-ins only. Serve on one literal loopback origin.
 import http from 'node:http';
 import { homedir } from 'node:os';
 import { readFile } from 'node:fs/promises';
@@ -11,13 +11,13 @@ import { createProfitArchive } from './lib/profitchart-local.mjs';
 import { createFutoiCache } from './lib/futoi-cache-v11.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const PORT = 8777;
+export const PORT = 8778;
 const HOST = '127.0.0.1';
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://api.finam.ru; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const security = {'Cache-Control':'private, no-store, max-age=0','Pragma':'no-cache','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':CSP,'X-Frame-Options':'DENY','Cross-Origin-Resource-Policy':'same-origin'};
 const staticFiles = new Map([['/', ['terminal.html','text/html; charset=utf-8']],['/terminal.html', ['terminal.html','text/html; charset=utf-8']]]);
 function addAsset(name, type) { staticFiles.set('/'+name, [join('public',name),type]); }
-for (const name of 'calibration release-demo app catalog footprint-pro market-workspaces orderbook source-finam-live source-finam source-futoi-layer source-hub source-iss-multi source-iss source-localcsv source-moex source-profitchart terminal tick-vault tradestats-check upgrade-cluster upgrade-fy upgrade-options upgrade-summary upgrade-tools disk-recorder cluster-lab finam-diagnostics history-quality v9-tools profitchart-local workspace-v10 compare-v10 dock-v10 visual-v10 indicators-v10 cluster-search-math-v11 futoi-context-v11 search-marks-v11 cluster-search-v11 gtc-math-v12 gtc-data-v12 gtc-futoi-archive-v13 gtc-flow-v13 gtc-position-v13 gtc-flow-data-v13 gtc-ui-v13 margin-risk-v14 margin-math-v14 margin-heatmap-v14 margin-unwind-v14 risk-overlay-v15 margin-ui-v14'.split(' ')) addAsset(name+'.js','text/javascript; charset=utf-8');
+for (const name of 'calibration release-demo participant-markers-v21 app catalog footprint-pro market-workspaces orderbook source-finam-live source-finam source-futoi-layer source-hub source-iss-multi source-iss source-localcsv source-moex source-profitchart terminal tick-vault tradestats-check upgrade-cluster upgrade-fy upgrade-options upgrade-summary upgrade-tools disk-recorder cluster-lab finam-diagnostics history-quality v9-tools profitchart-local workspace-v10 compare-v10 dock-v10 visual-v10 indicators-v10 cluster-search-math-v11 futoi-context-v11 search-marks-v11 cluster-search-v11 gtc-math-v12 gtc-data-v12 gtc-futoi-archive-v13 gtc-flow-v13 gtc-position-v13 gtc-flow-data-v13 gtc-ui-v13 margin-risk-v14 margin-math-v14 margin-heatmap-v14 margin-unwind-v14 risk-overlay-v15 margin-ui-v14'.split(' ')) addAsset(name+'.js','text/javascript; charset=utf-8');
 for (const name of 'footprint-pro market-workspaces orderbook source-finam-live source-futoi-layer source-iss-multi style tick-vault tradestats-check upgrade-tools disk-recorder cluster-lab finam-diagnostics history-quality v9-tools profitchart-local workspace-v10 compare-v10 dock-v10 visual-v10 indicators-v10 search-marks-v11 cluster-search-v11 margin-ui-v14'.split(' ')) addAsset(name+'.css','text/css; charset=utf-8');
 addAsset('favicon.svg','image/svg+xml');
 addAsset('data/v13-futoi-research.bin','application/octet-stream');
@@ -142,13 +142,13 @@ if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
     try {
       const requestedPort=process.argv.slice(2).find(a=>a.startsWith('--port='));
       const port=PORT;
-      if(requestedPort && requestedPort!=='--port=8777')throw Error('Unsupported local port');
+      if(requestedPort && requestedPort!=='--port=8778')throw Error('Unsupported local port');
       const dataHome=join(process.env.LOCALAPPDATA || process.env.XDG_DATA_HOME || join(homedir(),'.local','share'),'SiClusterPublic');
       const server=await createTerminalServer({recorderDirectory:join(dataHome,'Recorder'),futoiCacheRoot:join(dataHome,'Futoi')});
       server.once('error',e=>{ console.error(e.code==='EADDRINUSE'?'Выбранный порт занят. Не вводите ключ в неизвестную страницу; остановите другой процесс и повторите запуск.':'Не удалось запустить локальный терминал.');process.exitCode=1; });
       server.listen(port,HOST,()=>{
         const url='http://'+HOST+':'+port+'/';
-        console.log('Si Cluster v20: '+url+'\nДля остановки нажмите Ctrl+C.');
+        console.log('Si Cluster v21: '+url+'\nДля остановки нажмите Ctrl+C.');
         if(process.argv.slice(2).includes('--open') && process.platform==='win32' && process.env.SystemRoot) {
           const browser=spawn(join(process.env.SystemRoot,'explorer.exe'),[url],{detached:true,stdio:'ignore',windowsHide:true});
           browser.on('error',()=>console.error('Откройте указанный адрес в браузере вручную.')); browser.unref();

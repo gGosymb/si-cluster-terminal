@@ -55,8 +55,9 @@ async function load(reset=false){if(online)return refreshMarket(reset);
 function home(){resetPriceScaleV17(false);span=Math.min(limit,innerWidth<650?76:190);first=limit-span;draw()}
 function zoom(f,r=0.5){if(!bars.length)return;let n=clamp(Math.round(span*f),Math.min(8,limit),limit);first=clamp(Math.round(first+(span-n)*r),0,limit-n);span=n;pointer=null;draw()}
 function buttons(){
- for(let k in tools)id(k).classList.toggle('active',k===active||k===popup||(k==='clusters'&&flags.some(Boolean))||(k==='history'&&!id('replay').hidden)||(mode===4&&k==='fy')||(mode===5&&k==='accounts'));
- id('clusters').querySelector('em')?.remove();if(flags.some(Boolean))id('clusters').insertAdjacentHTML('beforeend','<em>'+flags.filter(Boolean).length+'</em>');
+ const groupFlagsV21=globalThis.siParticipantMarkersV21?.enabled||flags;
+ for(let k in tools)id(k).classList.toggle('active',k===active||k===popup||(k==='clusters'&&groupFlagsV21.some(Boolean))||(k==='history'&&!id('replay').hidden)||(mode===4&&k==='fy')||(mode===5&&k==='accounts'));
+ id('clusters').querySelector('em')?.remove();if(groupFlagsV21.some(Boolean))id('clusters').insertAdjacentHTML('beforeend','<em>'+groupFlagsV21.filter(Boolean).length+'</em>');
  const lastValue=id('val')?.textContent||'';id('tabs').innerHTML=labels.map((v,i)=>'<button data-tab="'+i+'" class="'+(mode===i?'active':'')+'">'+v+'</button>').join('')+'<span id="val">'+lastValue+'</span>';
 }
 function line(x,y,a,b,s,w=1,d=[]){ctx.beginPath();ctx.setLineDash(d);ctx.strokeStyle=s;ctx.lineWidth=w;ctx.moveTo(x,y);ctx.lineTo(a,b);ctx.stroke();ctx.setLineDash([])}
@@ -65,10 +66,19 @@ function text(v,x,y,s=mute,align='left',size=12,bold=false){ctx.fillStyle=s;ctx.
 function axis(y,v,s){box(X,y-10,W-X,20,s);text(v,(W+X)/2,y,'#fff','center',13)}
 function resize(){let r=devicePixelRatio||1;W=c.clientWidth;H=c.clientHeight;c.width=W*r;c.height=H*r;ctx.setTransform(r,0,0,r,0,0);draw()}
 function metric(b){if(mode===6)return otc.get(b.key)??null;return [b.v,b.delta,b.doi,b.oi,(cumu?b.f:b.change)[group],(cumu?b.f:b.change)[4+group]][mode]}
+// Touch tooltip selection is ephemeral and scoped to the current viewport.
+let tapV21=null,pinV21=null;
+function clearPinV21(redraw=false){
+ if(pinV21){pinV21=null;pointer=null;if(redraw)draw();}
+}
 function draw(){
+ if(pinV21&&(pinV21.rows!==bars||pinV21.tf!==tf||pinV21.first!==first||pinV21.span!==span||pinV21.limit!==limit||pinV21.w!==W||pinV21.h!==H||pinV21.ticker!==contract||pinV21.replay!==!id('replay').hidden))clearPinV21();
  if(!bars.length||!W||H<75||!c.clientWidth)return;
  const small=W<650,view=bars.slice(first,first+span),last=view.at(-1),sel=pointer?view[clamp(Math.floor(pointer.x/((W-(small?55:74))/span)),0,span-1)]:last;
  X=W-(small?55:74);B=H-24;Y=B-clamp(H*.215,80,200);T=Math.min(Y*.24,64);dx=X/span;
+ const marksV21=globalThis.siParticipantMarkersV21, mf=marksV21?.frame(contract,bars,first,Math.min(first+span,limit),tf,!id('replay').hidden,raw);
+ const railTop=W<650?50:53, railHeight=mf&&Y>=150?Math.min(72,Math.max(40,Math.floor((Y-80-railTop)/4)*4)):0;
+ if(railHeight)T=Math.max(T,railTop+railHeight+7);
  id('zoom').style.bottom=(H-Y+8)+'px';id('tabs').style.top=Y+5+'px';
  const mx=Math.max(...view.map(b=>b.h)),mn=Math.min(...view.map(b=>b.l)),pad=Math.max(priceStep()*2,(mx-mn)*.09);hi=mx+pad;lo=mn-pad*1.7;
  const riskV15=globalThis.siRiskOverlayV15,nativeV15=riskV15?.chartContext();
@@ -105,25 +115,20 @@ function draw(){
  let x=px(first+j),s=color(b.p-b.o);
  line(x,py(b.h),x,py(b.l),s,Math.min(1.3,dx));box(x-w/2,py(Math.max(b.p,b.o)),w,Math.max(1,Math.abs(py(b.p)-py(b.o))),s);
  }
- let candidates=view.map((b,j)=>({b,j,k:(b.delta>0?0:1)+(b.doi<0?2:0)})).filter(({b,k})=>!ticksOn&&b.delta&&b.doi&&flags[k]&&Math.abs(b.delta)>=threshold).sort((a,b)=>Math.abs(b.b.delta)-Math.abs(a.b.delta));
- let placed=[];
- for(let {b,j} of candidates){
- if(placed.length>=Math.max(4,X/92))break;
- let x=px(j+first),g=b.delta>0,s=color(b.delta),r=clamp(Math.sqrt(Math.abs(b.delta)/Math.abs(candidates[0].b.delta))*12,5,12),y=g?py(b.l)+r+6:py(b.h)-r-6;
- if(x<r||x>X-r||placed.some(p=>Math.abs(x-p.x)<(small?36:50)&&Math.abs(y-p.y)<46))continue;
- placed.push({x,y});ctx.beginPath();if(b.doi>0)ctx.arc(x,y,r,0,7);else ctx.roundRect(x-r*.85,y-r*.85,r*1.7,r*1.7,3);ctx.fillStyle=s+'45';ctx.fill();ctx.strokeStyle=s;ctx.lineWidth=1.5;ctx.stroke();
- if(x>18&&x<X-18&&(!small||placed.length<4))text(short(b.delta),x,y+(g?1:-1)*(r+10),s,'center',12,true)
- }
  riskFrameV15?.over();overlays(view);for(let m of marks)paint(m);if(drag?.mark)paint(drag.mark);ctx.restore();ctx.restore();
+ if(railHeight)marksV21.paint(ctx,mf,{width:X,top:railTop,height:railHeight,step:dx,selected:pointer?ix(pointer.x)-first:-1});
  let s=color(last.p-last.o);const lastYV17=py(last.p);if(lastYV17>=priceTopV17&&lastYV17<=Y){line(0,lastYV17,X,lastYV17,s,1,[3,3]);ctx.save();ctx.beginPath();ctx.rect(X,0,W-X,Y);ctx.clip();axis(lastYV17,fmt(last.p),s===up?'#168f86':'#d44657');ctx.restore();}
  if(pointer&&!drag){let x=px(ix(pointer.x)),y=pointer.y;line(x,0,x,B,'#77819b',1,[4,4]);
- if(y<Y){line(0,y,X,y,'#77819b',1,[4,4]);axis(y,fmt(price(y)),'#48546d')}
+ if(y<Y&&!(railHeight&&y>=railTop&&y<=railTop+railHeight)){line(0,y,X,y,'#77819b',1,[4,4]);axis(y,fmt(price(y)),'#48546d')}
  let xx=clamp(x,50,X-50);box(xx-50,B,100,23,'#414d67');text(dt(sel.t),xx,H-12,'white','center')}
  id('ohlc').innerHTML='<b>'+contract+' · '+({5:'5М',15:'15М',30:'30М',60:'1Ч',240:'4Ч',1440:'1Д'})[tf]+'</b><span style="color:'+color(sel.p-sel.o)+'">'+['О','В','Н','З'].map((l,i)=>l+' '+[sel.o,sel.h,sel.l,sel.p][i]).join(' &nbsp; ')+'</span><span class="extra" style="color:'+color(sel.p-sel.o)+'">'+sg(roundP(sel.p-sel.o))+' ('+nfmt((sel.p/sel.o-1)*100)+'%)</span>';
- id('legend').innerHTML=ticksOn?'<span>Лента · bid / ask · ОИ</span>':flags.some(Boolean)?'<span style="color:'+up+'"><i></i>Δ покупки</span><span style="color:'+down+'"><i></i>Δ продажи</span><span>○ ОИ+ &nbsp; □ ОИ−</span>':'';
+ id('legend').innerHTML='Метки ▾ &nbsp; '+(marksV21?.enabled.some(Boolean)?(tf!==5?'ФИЗ/ЮР: выберите 5М':(small?'○ ЮР · □ ФИЗ':marksV21.legend)):'ФИЗ/ЮР: выключены');
  id('stamp').textContent=dt(sel.t).slice(0,5)+'.'+sel.t.slice(0,4)+' '+sel.t.slice(11);id('val').textContent=((mode===4||mode===5)?groups[group]+(cumu?' · итог':' · Δ')+'  ':'')+fmt(metric(sel));
  id('tip').hidden=!pointer||!!drag||!$('#replay').hidden&&!!timer;
- if(!id('tip').hidden){let tip=id('tip');tip.innerHTML='<b>'+dt(sel.t)+'</b><br>Объём &nbsp; '+fmt(sel.v)+'<br>Покупки &nbsp; '+fmt(sel.buy)+'<br>Продажи &nbsp; '+fmt(sel.sell)+'<br>Дельта &nbsp; '+sg(sel.delta)+'<br>Δ ОИ &nbsp; '+sg(sel.doi)+'<br>ОИ &nbsp; '+fmt(sel.oi)+((mode===4||mode===5)?'<br>'+groups[group]+' &nbsp; '+fmt(metric(sel)):'');tip.style.left=clamp(pointer.x+(pointer.x>X/2?-tip.offsetWidth-18:18),4,W-tip.offsetWidth-5)+'px';tip.style.top=clamp(pointer.y-70,55,H-tip.offsetHeight-25)+'px'}
+ if(!id('tip').hidden){let tip=id('tip');tip.innerHTML='<b>'+dt(sel.t)+'</b><br>Объём &nbsp; '+fmt(sel.v)+'<br>Покупки &nbsp; '+fmt(sel.buy)+'<br>Продажи &nbsp; '+fmt(sel.sell)+'<br>Дельта &nbsp; '+sg(sel.delta)+'<br>Δ ОИ &nbsp; '+sg(sel.doi)+'<br>ОИ &nbsp; '+fmt(sel.oi)+((mode===4||mode===5)?'<br>'+groups[group]+' &nbsp; '+fmt(metric(sel)):'');
+ const hitRow=railHeight&&pointer.y>=railTop&&pointer.y<railTop+railHeight?Math.floor((pointer.y-railTop)/(railHeight/4)):null;
+ if(mf){const detail=marksV21.detail(mf.points[ix(pointer.x)-first],hitRow);tip.innerHTML=hitRow!==null?detail:tip.innerHTML+'<hr>'+detail;}
+ tip.style.maxWidth=Math.max(100,Math.min(340,W-18))+'px';tip.style.whiteSpace='normal';tip.style.fontSize='12px';tip.style.lineHeight='1.34';tip.style.left=clamp(pointer.x+(pointer.x>X/2?-tip.offsetWidth-18:18),4,W-tip.offsetWidth-5)+'px';tip.style.top=clamp(pointer.y-70,3,Math.max(3,H-tip.offsetHeight-6))+'px'}
 }
 function paint(m){
  let [x,y,a,b]=[px(m.i),py(m.p),px(m.j),py(m.q)],s=m.type==='level'?'#ffbf63':blue;
@@ -180,6 +185,7 @@ globalThis.siPriceScaleV17=Object.freeze({
 let ratio=2;
 function point(e){let r=c.getBoundingClientRect();return {x:clamp(e.clientX-r.left,0,X-1),y:clamp(e.clientY-r.top,0,B-1)}}
 c.onpointerdown=e=>{
+ clearPinV21();tapV21=null;
  if(!bars.length||axisGestureV17)return;
  const raw=rawPointV17(e);
  if(axisZoneV17(raw)){
@@ -189,12 +195,17 @@ c.onpointerdown=e=>{
    c.setPointerCapture(e.pointerId);c.classList.add('si-price-axis-v17');draw();return;
  }
  closeMenu();pause();c.setPointerCapture(e.pointerId);pointer=point(e);let {x,y}=pointer;drag={x,y,first};
+ if(e.pointerType==='touch'&&e.isPrimary!==false&&!active&&tf===5&&Y>=150&&globalThis.siParticipantMarkersV21?.enabled.some(Boolean)){
+   const top=W<650?50:53,h=Math.min(72,Math.max(40,Math.floor((Y-80-top)/4)*4));
+   if(raw.x>=0&&raw.x<X&&raw.y>=top&&raw.y<top+h)tapV21={id:e.pointerId,x:raw.x,y:raw.y,first,rows:bars};
+ }
  if(!active&&y<Y){const level=marks.find(m=>m.type==='level'&&Math.abs(py(m.p)-y)<6);if(level)drag.level=level}
  if(active&&y<Y){let i=ix(x),p=price(y);drag.mark={i,p,j:i,q:p,type:active,ratio}}
 };
 c.onpointermove=e=>{
  if(!bars.length||!panel.hidden)return;
  const g=axisGestureV17,raw=rawPointV17(e);
+ if(tapV21&&(tapV21.id!==e.pointerId||Math.hypot(raw.x-tapV21.x,raw.y-tapV21.y)>5))tapV21=null;
  if(g){
    if(g.id!==e.pointerId)return;
    if(e.buttons===0){stopAxisV17();draw();return;}
@@ -212,8 +223,15 @@ c.onpointermove=e=>{
  else if(drag?.level)drag.level.p=price(pointer.y);else if(drag)first=clamp(drag.first+Math.round((drag.x-pointer.x)/dx),0,limit-span);
  draw()
 };
-c.onpointerup=e=>{if(axisGestureV17){if(axisGestureV17.id!==e.pointerId)return;stopAxisV17();c.classList.toggle('si-price-axis-v17',!!axisZoneV17(rawPointV17(e)));draw();return;}if(drag?.level)saveMarks();if(drag?.mark){marks.push(drag.mark);saveMarks();active='';buttons()}if(drag&&Math.abs(drag.x-point(e).x)>5)pointer=null;drag=null;draw()};
+c.onpointerup=e=>{
+ const a=tapV21;tapV21=null;
+ if(a&&a.id===e.pointerId&&e.pointerType==='touch'&&e.isPrimary!==false&&a.rows===bars&&a.first===first&&drag&&!active&&!drag.mark&&!drag.level&&!axisGestureV17&&Math.hypot(rawPointV17(e).x-a.x,rawPointV17(e).y-a.y)<=5){
+   pointer=point(e);pinV21={id:e.pointerId,rows:bars,ticker:contract,tf,first,span,limit,w:W,h:H,replay:!id('replay').hidden};
+ }
+ if(axisGestureV17){if(axisGestureV17.id!==e.pointerId)return;stopAxisV17();c.classList.toggle('si-price-axis-v17',!!axisZoneV17(rawPointV17(e)));draw();return;}if(drag?.level)saveMarks();if(drag?.mark){marks.push(drag.mark);saveMarks();active='';buttons()}if(drag&&Math.abs(drag.x-point(e).x)>5)pointer=null;drag=null;draw()};
 c.onpointercancel=c.onpointerleave=event=>{
+ if(event.type==='pointerleave'&&event.pointerType==='touch'&&pinV21?.id===event.pointerId&&!drag)return;
+ if(event.type==='pointercancel'){tapV21=null;clearPinV21();}
  if(axisGestureV17){if(event.type==='pointercancel'&&event.pointerId===axisGestureV17.id){stopAxisV17();draw();}return;}
  c.classList.remove('si-price-axis-v17');if(!drag||event.type==='pointercancel'){pointer=null;drag=null;draw();}
 };
@@ -232,6 +250,7 @@ function onChartWheelV20(e){
  const horizontal=Math.abs(x)>Math.abs(y),pan=e.shiftKey||horizontal;
  const raw=pan?(horizontal?x:y):y;
  if(!raw)return;
+ clearPinV21(true);tapV21=null;
  const unit=units===1?16:units===2?(pan?X:H):1;
  const delta=clamp(raw*unit,-(pan?X:360),pan?X:360);
  const kind=pan?'pan':'zoom';
@@ -271,6 +290,7 @@ id('stop').onclick=()=>replay(false);id('step').onclick=()=>{pause();frame(limit
 id('play').onclick=()=>{if(timer)return pause();if(limit===bars.length)frame(1);id('play').textContent='Пауза';timer=setInterval(()=>frame(limit+1),1000/parseInt(id('speed').value))};
 id('speed').onchange=()=>{if(timer){pause();id('play').click()}};
 const panel=$('aside'),body=$('article'),row=(k,v)=>'<div class="row"><span>'+k+'</span><b>'+v+'</b></div>',btn=(k,v)=>'<button id="'+k+'">'+v+'</button>';
+id('legend').onclick=()=>menu('clusters');
 function closeMenu(){panel.hidden=true;popup='';buttons()}
 function tool(k){closeMenu();active=active===k?'':k;buttons();if(active)notify(active==='level'?'Коснись графика на нужной цене':'Протяни от начальной до конечной точки')}
 function menu(k){
@@ -282,13 +302,14 @@ function menu(k){
  if(k==='archive'&&online){closeMenu();return connection()}else if(k==='archive'){
  body.innerHTML='<b>Встроенная история не распространяется.</b><p>Для собственных данных откройте «Источники». Демо содержит только синтетические сделки.</p>';
  }else if(k==='clusters'){
- body.innerHTML='<p>Дельта равна объёму покупок минус объём продаж. Форма метки показывает знак изменения ОИ контракта от открытия до закрытия свечи.</p>'+['● Покупки · ОИ растёт','● Продажи · ОИ растёт','■ Покупки · ОИ падает','■ Продажи · ОИ падает'].map((v,i)=>'<label style="color:'+(i%2?down:up)+'">'+v+'<input type="checkbox" data-flag="'+i+'" '+(flags[i]?'checked':'')+'></label>').join('')+'<label>Мин. |дельта|<input type="number" id="threshold" min="0" value="'+threshold+'"></label><p>Показаны крупнейшие дельты видимых баров без наложения меток. Это не распределение сделок по ценам.</p>'+btn('all',flags.some(Boolean)?'Скрыть все':'Показать все');
- if(ticksOn){
- body.querySelector('p').textContent='Лента сделок. В каждом баре отмечена цена с максимальной суммой изменений ОИ каждой выбранной категории. Порог применяется к абсолютному изменению ОИ по цене.';
- body.querySelectorAll('label').forEach((l,i)=>{l.firstChild.textContent=['● Bid +','● Ask +','■ Bid −','■ Ask −','Мин. |Δ ОИ|'][i];l.style.color=[up,down,down,up,''][i]});
- body.querySelectorAll('p')[1].textContent='При достаточном масштабе показаны значения Bid × Ask.'}
- body.querySelectorAll('[data-flag]').forEach((el,i)=>el.onchange=()=>{flags[i]=el.checked;id('all').textContent=flags.some(Boolean)?'Скрыть все':'Показать все';buttons();draw()});
- id('threshold').oninput=e=>{threshold=Math.max(0,+e.target.value);draw()};body.insertAdjacentHTML('beforeend',btn('ticksetup','Кластеры по сделкам'));id('ticksetup').onclick=()=>{closeMenu();tapeMenu()};id('all').onclick=()=>{flags.fill(!flags.some(Boolean));closeMenu();draw()}
+ const pm=globalThis.siParticipantMarkersV21;
+ body.innerHTML=(pm?.menuHTML()||'')+(ticksOn?'<details><summary>Отдельно: ОИ по сделкам</summary><p>Ценовые штрихи показывают категории тикового ОИ, а не группы участников.</p>'+['Bid +','Ask +','Bid −','Ask −'].map((v,i)=>'<label>'+v+'<input type="checkbox" data-tick-v21="'+i+'" '+(flags[i]?'checked':'')+'></label>').join('')+'<label>Мин. |Δ ОИ по цене|<input type="number" id="threshold" min="0" value="'+threshold+'"></label></details>':'')+btn('ticksetup','Кластеры по сделкам');
+ pm?.bind(body,()=>{buttons();draw()});
+ if(id('mark-latest-v21'))id('mark-latest-v21').onclick=()=>{if(tf!==5||!pm.enabled.some(Boolean))return notify('Выберите 5М и включите группы ФИЗ / ЮР.');
+ for(let z=limit;z>0;){const a=Math.max(0,z-256),f=pm.frame(contract,bars,a,z,tf,!id('replay').hidden,raw),j=f.columns.findLastIndex(c=>c.length);if(j>=0){closeMenu();const i=a+j;first=clamp(i-Math.floor(span/2),0,Math.max(0,limit-span));pointer=null;draw();notify('Последнее изменение в загруженном периоде: '+bars[i].t+' МСК');return;}z=a;}notify('В загруженном периоде нет изменений для этих фильтров.');};
+ if(id('mark-profile-v21'))id('mark-profile-v21').onclick=()=>{closeMenu();globalThis.siClusterLab?.open()};
+ body.querySelectorAll('[data-tick-v21]').forEach((el,i)=>el.onchange=()=>{flags[i]=el.checked;draw()});
+ if(id('threshold'))id('threshold').oninput=e=>{threshold=Math.max(0,+e.target.value||0);draw()};id('ticksetup').onclick=()=>{closeMenu();tapeMenu()};
  }else if(k==='accounts'||k==='fy'){
  tabMode(k==='fy'?4:5);body.innerHTML='<p>'+ (mode===4?'Позиции в контрактах':'Количество счетов')+' · FUTOI</p>'+groups.map((v,i)=>btn('g'+i,v)).join('')+'<label>Абсолютные значения<input id="abs" type="checkbox" '+(cumu?'checked':'')+'></label><p>При выключенном переключателе показано изменение к предыдущему бару. Только свежие снимки.</p>';
  function setGroup(i){group=i;groups.forEach((g,j)=>id('g'+j).classList.toggle('active',i===j));draw()}
@@ -308,5 +329,7 @@ function menu(k){
 for(let k of [...Object.keys(tools),'archive'])id(k).onclick=()=>menu(k);
 id('close').onclick=closeMenu;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){stopAxisV17();active='';drag=null;closeMenu();draw()}});
-document.addEventListener('pointerdown',e=>{if(!panel.hidden&&!e.target.closest('aside,nav,#tabs,#archive'))closeMenu()});
+document.addEventListener('pointerdown',e=>{if(e.target!==c)clearPinV21(true);if(!panel.hidden&&!e.target.closest('aside,nav,#tabs,#archive,#legend'))closeMenu()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){tapV21=null;clearPinV21(true);}});
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function')for(const e of ['si-feed-changed','si-v11-futoi-changed','pagehide'])window.addEventListener(e,()=>{tapV21=null;clearPinV21(true);});
 
