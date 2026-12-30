@@ -11,7 +11,7 @@ fy:'M3 4h7v16H3zM14 4h7v16h-7zM3 10h7m4 5h7',
 analysis:'M2 20h20M5 17V9h3v8m3 0V4h3v13m3 0v-6h3v6',
 more:'M4 12h1m6 0h1m6 0h1'};
 const tools={history:'История',risk:'Риск / прибыль',ruler:'Линейка',rect:'Прямоугольник',level:'Уровни',clusters:'Кластеры',accounts:'Счета',fy:'Ф/Ю',analysis:'Анализ',more:'Ещё'};
-const labels=['Объём','Дельта','Δ ОИ','ОИ','Ф/Ю 1','Счета','OTC','Ф/Ю ×2'],groups=['Физики · лонг','Физики · шорт','Юрики · лонг','Юрики · шорт'];
+const labels=['Объём','Дельта','Δ ОИ','ОИ','Ф/Ю 1 · ретро','Счета · ретро','OTC','Ф/Ю ×2'],groups=['Физики · лонг','Физики · шорт','Юрики · лонг','Юрики · шорт'];
 const fmt=x=>x==null||!Number.isFinite(x)?'—':x.toLocaleString('ru-RU',{maximumFractionDigits:4}),sg=x=>x>0?'+'+fmt(x):fmt(x),short=x=>Math.abs(x)>=1e6?+(x/1e6).toFixed(2)+'м':Math.abs(x)>=1000?+(x/1000).toFixed(1)+'к':fmt(x),clamp=(n,a,b)=>Math.max(a,Math.min(n,b)),color=v=>v<0?down:up,dt=s=>s.slice(8,10)+'.'+s.slice(5,7)+(s.length>10?' '+s.slice(11):''),nfmt=(x)=>x.toFixed(2).replace('.',',');
 let raw=[],bars=[],contract='',limit=0,span=1,first=0,tf=5,mode=globalThis.siFyDualV23?7:0,group=0,cumu=false,flags=[true,true,true,true],threshold=0,marks=[],active='',popup='',drag=null,pointer=null,timer,toastTimer,serial=0;
 let W,H,X,Y,T,B,dx,lo,hi,px,py,ix,price;
@@ -65,7 +65,7 @@ function box(x,y,w,h,s){ctx.fillStyle=s;ctx.fillRect(x,y,w,h)}
 function text(v,x,y,s=mute,align='left',size=12,bold=false){ctx.fillStyle=s;ctx.font=(bold?'bold ':'')+size+'px Arial';ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(v,x,y)}
 function axis(y,v,s){box(X,y-10,W-X,20,s);text(v,(W+X)/2,y,'#fff','center',13)}
 function resize(){let r=devicePixelRatio||1;W=c.clientWidth;H=c.clientHeight;c.width=W*r;c.height=H*r;ctx.setTransform(r,0,0,r,0,0);draw()}
-function metric(b){if(mode===6)return otc.get(b.key)??null;return [b.v,b.delta,b.doi,b.oi,(cumu?b.f:b.change)[group],(cumu?b.f:b.change)[4+group]][mode]}
+function metric(b){if((mode===4||mode===5)&&!id('replay').hidden)return null;if(mode===6)return otc.get(b.key)??null;return [b.v,b.delta,b.doi,b.oi,(cumu?b.f:b.change)[group],(cumu?b.f:b.change)[4+group]][mode]}
 // Touch tooltip selection is ephemeral and scoped to the current viewport.
 let tapV21=null,pinV21=null;
 function clearPinV21(redraw=false){
@@ -103,7 +103,7 @@ function draw(){
  const vals=view.map(metric),non=vals.filter(v=>v!=null),isAbs=mode===3||(mode===4||mode===5)&&cumu;
  let vmin=isAbs?Math.min(...non):Math.min(0,...non),vmax=isAbs?Math.max(...non):Math.max(0,...non),vy=v=>B-3-(B-Y-44)*(v-vmin)/Math.max(1,vmax-vmin);
  if(!dual&&non.length){text(short(vmax),W-7,Y+42,mute,'right');if(B-Y>86)text(short(vmin),W-7,B-9,mute,'right');line(0,vy(isAbs?vmin:0),X,vy(isAbs?vmin:0),'#333b4e')}
- else if(!dual)text('Нет данных за видимый период',X/2,(B+Y+31)/2,mute,'center');
+ else if(!dual)text((mode===4||mode===5)&&!id('replay').hidden?'Ретроспективный ряд скрыт в повторе':'Нет данных за видимый период',X/2,(B+Y+31)/2,mute,'center');
  ctx.save();ctx.beginPath();ctx.rect(0,0,X,B);ctx.clip();
  const riskFrameV15=nativeV15&&riskV15.frame({...nativeV15,ctx,first,span,px,py,dx,low:lo,high:hi,right:X,top:T,bottom:Y,dpr:devicePixelRatio||1});riskFrameV15?.under();
  const w=clamp(dx*.69,1,32);
@@ -129,9 +129,9 @@ function draw(){
  let xx=clamp(x,50,X-50);box(xx-50,B,100,23,'#414d67');text(dt(sel.t),xx,H-12,'white','center')}
  id('ohlc').innerHTML='<b>'+contract+' · '+({5:'5М',15:'15М',30:'30М',60:'1Ч',240:'4Ч',1440:'1Д'})[tf]+'</b><span style="color:'+color(sel.p-sel.o)+'">'+['О','В','Н','З'].map((l,i)=>l+' '+[sel.o,sel.h,sel.l,sel.p][i]).join(' &nbsp; ')+'</span><span class="extra" style="color:'+color(sel.p-sel.o)+'">'+sg(roundP(sel.p-sel.o))+' ('+nfmt((sel.p/sel.o-1)*100)+'%)</span>';
  id('legend').innerHTML='Метки ▾ &nbsp; '+(marksV21?.enabled.some(Boolean)?(tf!==5?'ФИЗ/ЮР: выберите 5М':(small?'○ ЮР · □ ФИЗ':marksV21.legend)):'ФИЗ/ЮР: выключены');
- id('stamp').textContent=dt(sel.t).slice(0,5)+'.'+sel.t.slice(0,4)+' '+sel.t.slice(11);id('val').textContent=dual?(tf===5?'Данные '+fyFrame.coverage.available+'/'+fyFrame.coverage.total+' · без баланса: '+fyFrame.coverage.balanceMissing+(fyFrame.coverage.diagnostic?' · диагностика: '+fyFrame.coverage.diagnostic:''):'Выберите 5М'):((mode===4||mode===5)?groups[group]+(cumu?' · итог':' · Δ')+'  ':'')+fmt(metric(sel));
+ id('stamp').textContent=dt(sel.t).slice(0,5)+'.'+sel.t.slice(0,4)+' '+sel.t.slice(11);id('val').textContent=dual?(tf===5?'Данные '+fyFrame.coverage.available+'/'+fyFrame.coverage.total+' · без баланса: '+fyFrame.coverage.balanceMissing+(fyFrame.coverage.diagnostic?' · диагностика: '+fyFrame.coverage.diagnostic:''):'Выберите 5М'):((mode===4||mode===5)?(!id('replay').hidden?'Ретроспективный ряд скрыт в повторе':groups[group]+(cumu?' · итог':' · Δ')+' · ретроспектива, сессия/публикация не проверены · '+fmt(metric(sel))):fmt(metric(sel)));
  id('tip').hidden=!pointer||!!drag||!$('#replay').hidden&&!!timer;
- if(!id('tip').hidden){let tip=id('tip');tip.innerHTML='<b>'+dt(sel.t)+'</b><br>Объём &nbsp; '+fmt(sel.v)+'<br>Покупки &nbsp; '+fmt(sel.buy)+'<br>Продажи &nbsp; '+fmt(sel.sell)+'<br>Дельта &nbsp; '+sg(sel.delta)+'<br>Δ ОИ &nbsp; '+sg(sel.doi)+'<br>ОИ &nbsp; '+fmt(sel.oi)+((mode===4||mode===5)?'<br>'+groups[group]+' &nbsp; '+fmt(metric(sel)):'');
+ if(!id('tip').hidden){let tip=id('tip');tip.innerHTML='<b>'+dt(sel.t)+'</b><br>Объём &nbsp; '+fmt(sel.v)+'<br>Покупки &nbsp; '+fmt(sel.buy)+'<br>Продажи &nbsp; '+fmt(sel.sell)+'<br>Дельта &nbsp; '+sg(sel.delta)+'<br>Δ ОИ &nbsp; '+sg(sel.doi)+'<br>ОИ &nbsp; '+fmt(sel.oi)+((mode===4||mode===5)?'<br>'+(!id('replay').hidden?'Ретроспективный ряд скрыт в повторе':groups[group]+' &nbsp; '+fmt(metric(sel))+'<br>Архивный одиночный ряд: сессия/публикация не проверены.'):'');
  const hitRow=railHeight&&pointer.y>=railTop&&pointer.y<railTop+railHeight?Math.floor((pointer.y-railTop)/(railHeight/4)):null;
  if(fyFrame&&pointer.y>=dualGeometry.top){tip.innerHTML=dual.detail(fyFrame.points[ix(pointer.x)-first]);}
  else if(mf){const detail=marksV21.detail(mf.points[ix(pointer.x)-first],hitRow);tip.innerHTML=hitRow!==null?detail:tip.innerHTML+'<hr>'+detail;}
@@ -321,7 +321,7 @@ function menu(k){
  body.querySelectorAll('[data-tick-v21]').forEach((el,i)=>el.onchange=()=>{flags[i]=el.checked;draw()});
  if(id('threshold'))id('threshold').oninput=e=>{threshold=Math.max(0,+e.target.value||0);draw()};id('ticksetup').onclick=()=>{closeMenu();tapeMenu()};
  }else if(k==='accounts'||k==='fy'){
- tabMode(k==='fy'?4:5);body.innerHTML='<p>'+ (mode===4?'Позиции в контрактах':'Количество счетов')+' · FUTOI</p>'+groups.map((v,i)=>btn('g'+i,v)).join('')+'<label>Абсолютные значения<input id="abs" type="checkbox" '+(cumu?'checked':'')+'></label><p>При выключенном переключателе показано изменение к предыдущему бару. Только свежие снимки.</p>';
+ tabMode(k==='fy'?4:5);body.innerHTML='<p>'+ (mode===4?'Позиции в контрактах':'Количество счетов')+' · FUTOI</p>'+groups.map((v,i)=>btn('g'+i,v)).join('')+'<label>Абсолютные значения<input id="abs" type="checkbox" '+(cumu?'checked':'')+'></label><p>При выключенном переключателе показана разность загруженных значений. Это ретроспективный одиночный ряд: дата сессии, публикация и полнота не проверены. В повторе он скрыт. Для проверяемых M5 используйте «Ф/Ю ×2».</p>';
  function setGroup(i){group=i;groups.forEach((g,j)=>id('g'+j).classList.toggle('active',i===j));draw()}
  groups.forEach((v,i)=>id('g'+i).onclick=()=>setGroup(i));setGroup(group);id('abs').onchange=e=>{cumu=e.target.checked;draw()}
  }else if(k==='risk'){

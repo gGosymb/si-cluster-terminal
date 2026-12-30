@@ -186,7 +186,7 @@ function study(){
  }catch(e){el.textContent=e.message}}
 }
 function renderPage(){
- if(!bars.length)return;roll=false;rollRows=null;rollSeq++;closeMenu();pause();id('replay').hidden=true;limit=bars.length;
+ if(!bars.length&&page.selectedIndex===1){workspace.hidden=false;document.body.classList.toggle("other",true);workspace.innerHTML="";panes(true);return;} if(!bars.length)return;roll=false;rollRows=null;rollSeq++;closeMenu();pause();id('replay').hidden=true;limit=bars.length;
  let j=page.selectedIndex;workspace.hidden=!j;document.body.classList.toggle('other',j>0);workspace.innerHTML='';workspace.scrollTop=0;
  if(!j){resize();return}
  if(j<=2)panes(true);else if(j===3)optionView();else if(j===4)summary();else study()
@@ -319,19 +319,9 @@ function optionRows(sec,market,base){
  return [{id:String(s.secid),date,call,k,oi:num(r.openposition),volume:num(r.voltoday),iv:num(r.volatility??r.iv),theory:num(r.theorprice),last:num(r.last),bid:num(r.bid),ask:num(r.offer),delta:num(r.openpositionchange)??(num(s.prevopenposition)!=null&&num(r.openposition)!=null?r.openposition-s.prevopenposition:null)}]
  })
 }
-async function loadOptions(){
- if(!online)return connection();let target=id('optStatus'),k=contract;
- try{
- target.textContent='Получаю серии MOEX…';let {securities,marketdata}=await request('options',k),rows=optionRows(securities,marketdata,k.slice(0,2));
- if(!rows.length)throw Error('Нет доступных серий по этому активу. Проверь подписку или загрузи снимок CSV.');
- if(k!==contract)return;
- saveSnapshot(rows,k);
- }catch(e){target.textContent=e.message}
-}
-function saveSnapshot(rows,k){
- let snap={at:new Date(Date.now()+10800000).toISOString().slice(0,19).replace('T',' '),under:k,spot:bars.at(-1).p,rows};
- snapshots=[snap,...snapshots].slice(0,12);storeLocal('options',snapshots);selection=0;expiry='';optionView()
-}
+async function loadOptions(){const n=id('optStatus');if(n)n.textContent='Модуль архива опционов не загружен. Перезагрузите страницу; старые записи не изменены.';}
+// Legacy fallback is deliberately read-only; the v25 archive module installs the real handler.
+function saveSnapshot(){throw Error('Модуль архива опционов не загружен. Старое хранилище не изменено.');}
 function optionView(){
  const available=snapshots.filter(s=>s.under===contract);if(selection>=available.length)selection=0;
  let snap=available[selection],dates=[...new Set(snap?.rows.map(r=>r.date)||[])].sort();if(!dates.includes(expiry))expiry=dates[0]||'';
@@ -340,7 +330,7 @@ function optionView(){
  id('optFile').onchange=async e=>{try{let [h,...lines]=(await e.target.files[0].text()).trim().split(/\r?\n/),sep=h.includes(';')?';':',',names=h.toLowerCase().split(sep).map(x=>x.trim());
  let rows=lines.map((l,i)=>{let cells=l.split(sep);let v=Object.fromEntries(names.map((s,j)=>[s,cells[j]?.replace(',','.').trim()]));v.secid||=contract+i;v.assetcode=contract.slice(0,2);return v}),v=optionRows(rows,rows,contract.slice(0,2));if(!v.length)throw Error('Проверь поля LASTTRADEDATE, STRIKE и OPTIONTYPE.');saveSnapshot(v,contract)
  }catch(e){id('optStatus').textContent=e.message}};
- if(!snap){id('board').innerHTML='<div class="empty"><h3>Опционная доска · '+contract+'</h3><p>Для выбранного контракта ещё нет снимков. Выбери «'+(online?'Загрузить MOEX':'Подключить AlgoPack')+'» или импортируй CSV. В браузере сохраняются последние 12 снимков.</p><p class="small">CSV по выбранному базовому активу, UTF-8. Поля SECID, LASTTRADEDATE (ГГГГ-ММ-ДД), STRIKE, OPTIONTYPE (C/P), OPENPOSITION, OPENPOSITIONCHANGE, VOLATILITY (%), THEORPRICE, LAST, BID, OFFER, VOLTODAY.</p></div>';return}
+ if(!snap){id('board').innerHTML='<div class="empty"><h3>Опционная доска · '+contract+'</h3><p>Для выбранного контракта ещё нет снимков. Выбери «'+(online?'Загрузить MOEX':'Подключить AlgoPack')+'» или импортируй CSV. Если новый модуль архива не загружен, старые записи доступны только для просмотра. Перезагрузите страницу.</p><p class="small">CSV по выбранному базовому активу, UTF-8. Поля SECID, LASTTRADEDATE (ГГГГ-ММ-ДД), STRIKE, OPTIONTYPE (C/P), OPENPOSITION, OPENPOSITIONCHANGE, VOLATILITY (%), THEORPRICE, LAST, BID, OFFER, VOLTODAY.</p></div>';return}
  id('snap').selectedIndex=selection;id('snap').onchange=e=>{selection=e.target.selectedIndex;optionView()};id('expiry').value=expiry;id('expiry').onchange=e=>{expiry=e.target.value;optionView()};
  const rows=snap.rows.filter(x=>x.date===expiry).sort((a,b)=>a.k-b.k),prev=new Map(available[selection+1]?.rows.map(r=>[r.id,r.oi])||[]);
  const tabs=['Доска','Визуал','История ОИ','Δ ОИ за день','IV / GEX','Крупные объёмы'];

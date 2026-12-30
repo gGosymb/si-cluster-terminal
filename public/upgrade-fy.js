@@ -43,23 +43,136 @@
       matrix:[f.slice(0,4),delta(f.slice(0,4),old.slice(0,4)),
         f.slice(4),delta(f.slice(4),old.slice(4)),a,delta(a,oldA)]};
   }
-  function rolled(previous,current) {
-    if(!current.length)return [];
-    const pr=previous.filter(r=>r[0]<current[0][0]);
-    if(!pr.length)return [];
-    const shift=current[0][1]-pr.at(-1)[4];
-    return pr.map(r=>[r[0],...r.slice(1,5).map(v=>v+shift),...r.slice(5)]);
+  // A family selector is not a continuous price instrument. Perpetuals are independent.
+  const quarterly=['H','M','U','Z'], FAMILY_LABELS=Object.freeze({
+    SI:'SI — Доллар/Рубль',CR:'CR — Юань/Рубль',RI:'RI — Индекс РТС',
+    CNYRUBF:'CNYRUBF — вечный (отдельно)',USDRUBF:'USDRUBF — вечный (отдельно)'
+  });
+  const seriesCode=s=>{
+    const v=String(s||'').trim().toUpperCase();
+    if(v==='CNYRUBF'||v==='USDRUBF')return v;
+    return /^(SI|CR|RI)[FGHJKMNQUVXZ][0-9]$/.test(v)?(v.startsWith('SI')?'Si'+v.slice(2):v):null;
+  };
+  const seriesFamily=s=>{const k=seriesCode(s);return k?(/RUBF$/.test(k)?k:k.slice(0,2).toUpperCase()):null;};
+  function priorQuarter(code){
+    const k=seriesCode(code),m=/^(Si|CR|RI)([HMUZ])(\d)$/.exec(k||'');
+    if(!m)return null;
+    const i=quarterly.indexOf(m[2]),y=+m[3];
+    return m[1]+quarterly[(i+3)%4]+(i?y:(y+9)%10);
+  }
+  function seriesChoices(family,{current='',catalogue=[],options=[],memory=[],supported=['SiH7','CRH7','CNYRUBF','USDRUBF']}={}){
+    const list=new Map(),add=(k,source,details='')=>{
+      k=seriesCode(k);if(!k||seriesFamily(k)!==family)return;
+      if(!list.has(k))list.set(k,{code:k,sources:new Set(),dates:new Set()});
+      const a=list.get(k);a.sources.add(source);if(details)a.dates.add(details);
+    };
+    add(current,'График');for(const r of catalogue)if(Array.isArray(r))add(r[0],'Локальный архив',r[1]&&r[2]?r[1]+' — '+r[2]:'');
+    for(const r of memory)if(r?.count>0)add(r.ticker,'Память',r.from&&r.to?String(r.from).slice(0,10)+' — '+String(r.to).slice(0,10):'');
+    for(const k of options)add(k,'Список терминала');
+    for(const k of supported)add(k,'Поддерживаемый код');
+    return [...list.values()].map(({code,sources,dates})=>({code,sources:[...sources],dates:[...dates]}));
+  }
+  const exactStamp=t=>typeof t==='string'&&/^\d{4}-\d\d-\d\d (?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/.test(t)&&Number.isFinite(Date.parse(t.slice(0,10)+'T00:00:00Z'))&&new Date(t.slice(0,10)+'T00:00:00Z').toISOString().slice(0,10)===t.slice(0,10)&&+t.slice(-2)%5===0&&Number.isFinite(timeMs(t));
+  const priceRow=r=>Array.isArray(r)&&r.length>=10&&exactStamp(r[0])&&r.slice(1,5).every(v=>Number.isFinite(v)&&v>0)&&r[2]>=Math.max(r[1],r[4])&&r[3]<=Math.min(r[1],r[4])&&r[2]>=r[3]&&quantity(r[5])&&r.slice(6,10).every(v=>v===null||quantity(v));
+  function validSeries(rows){
+    const now=Date.now();
+    return Array.isArray(rows)&&rows.length>0&&rows.length<=250000&&rows.every((r,i)=>priceRow(r)&&timeMs(r[0])<=now&&(!i||timeMs(r[0])>timeMs(rows[i-1][0])));
+  }
+  function availableRoll({ticker,current,visible,catalogue,live=false,demo=false,source='archive'}={}){
+    const code=seriesCode(ticker),before=priorQuarter(code),fail=reason=>({ok:false,reason,prior:before});
+    if(!before)return fail('Склейка только для квартальных H/M/U/Z; вечные и другие серии не подставляются.');
+    if(demo)return fail('Учебный пример не содержит реального предыдущего контракта.');
+    if(live||source!=='archive')return fail('Автоматическое сращивание разных источников запрещено. Нужны оба локальных архива.');
+    if(!Array.isArray(current)||!current.length||typeof current[0]?.[0]!=='string'||!visible?.length||current[0][0].slice(0,10)!==String(visible[0].t||'').slice(0,10))return fail('Для склейки откройте начало архива выбранной серии.');
+    const prev=catalogue?.find(r=>Array.isArray(r)&&seriesCode(r[0])===before);
+    const own=catalogue?.find(r=>Array.isArray(r)&&seriesCode(r[0])===code);
+    if(!own||!prev)return fail('Нет обоих подтверждённых локальных архивов смежных кварталов: '+before+' → '+code+'.');
+    const day=current[0][0].slice(0,10);
+    if(typeof prev[1]!=='string'||typeof prev[2]!=='string'||day<prev[1]||day>prev[2])return fail('Каталог не подтверждает совпадающую календарную дату цен на стыке.');
+    return {ok:true,reason:'Смещение только отображаемых цен предыдущей серии по общему закрытию M5; полная непрерывная история не гарантируется.',prior:before,count:quantity(prev[3])?prev[3]:null};
+  }
+  function planRoll(ticker,previousTicker,previous,current){
+    const code=seriesCode(ticker),prior=seriesCode(previousTicker),fail=reason=>({ok:false,reason});
+    if(!code||!prior||priorQuarter(code)!==prior)return fail('Нужны точно смежные квартальные контракты одного семейства.');
+    if(!validSeries(previous)||!validSeries(current))return fail('Неверные OHLC, время M5, порядок или дубли строк. Склейка не выполнена.');
+    const boundary=current[0][0],anchor=previous.find(r=>r[0]===boundary),before=previous.filter(r=>timeMs(r[0])<timeMs(boundary));
+    if(!anchor||!before.length)return fail('Нет общего закрытия M5 на границе и предшествующей истории. Разницу цен во времени нельзя считать техническим роллом.');
+    const shift=current[0][4]-anchor[4];
+    if(!Number.isFinite(shift)||!before.every(r=>r.slice(1,5).every(v=>Number.isFinite(v+shift)&&v+shift>0)))return fail('Получено недопустимое смещение цены.');
+    return {ok:true,code,prior,shift,boundary,before,previous,anchor};
+  }
+  const plotted=(b,shift=0)=>Object.fromEntries(['o','h','l','p'].map(k=>[k,known(b[k])?b[k]+shift:null]));
+  // The legacy native OHLC converter joins FUTOI by minute and is not provenance.
+  // This F&Y view accepts only packets previously captured from strict FIZ/YUR validation.
+  function publicationNs(s){
+    const m=/^(\d{4}-\d\d-\d\d)[ T]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:[.,](\d{1,9}))?)?(Z|[+-]\d\d:\d\d)?$/.exec(typeof s==='string'?s:'');
+    if(!m||!exactStamp(m[1]+' '+m[2]+':'+String(Math.floor(+m[3]/5)*5).padStart(2,'0')))return null;
+    const tz=m[6]||'+03:00';if(tz!=='Z'&&(+tz.slice(1,3)>14||+tz.slice(4)>59||(+tz.slice(1,3)===14&&+tz.slice(4)>0)))return null;
+    const base=Date.parse(m[1]+'T'+m[2]+':'+m[3]+':'+(m[4]||'00')+tz);
+    return Number.isFinite(base)?BigInt(base)*1000000n+BigInt((m[5]||'').padEnd(9,'0')):null;
+  }
+  const exactDay=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&exactStamp(d+' 00:00');
+  function nativeRows(ticker,rows,packets,now=Date.now(),priceProof=()=>null){
+    const family=seriesFamily(ticker),slots=new Map(),prices=new Map();let verifiedPriceCount=0;
+    // Even legacy price-only display must not expose future or malformed calendar slots.
+    const dated=(rows||[]).filter(a=>Array.isArray(a)&&exactStamp(a[0])&&timeMs(a[0])<=now);
+    for(const a of dated)prices.set(a[0],(prices.get(a[0])||0)+1);
+    for(const p of packets||[]){
+      if(!p||!exactStamp(p.closeTime)||!prices.has(p.closeTime))continue;
+      const t=p.closeTime,ms=timeMs(t),pub=publicationNs(p.publishedAt);
+      const values=p.values,ok=p.tradeDate===p.closeTime.slice(0,10)&&p.sourceId==='moex'&&String(p.family||'').toUpperCase()===family&&Array.isArray(values)&&values.length===8&&values.every((v,i)=>quantity(v)||(i>=4&&v===null))&&
+        Number.isSafeInteger(p.session)&&p.session>=0&&Number.isSafeInteger(p.seq)&&p.seq>=0&&
+        (p.tradeSessionDate==null||exactDay(p.tradeSessionDate))&&pub!==null&&pub>=BigInt(ms)*1000000n&&pub<=BigInt(now)*1000000n&&ms<=now;
+      const normalized=ok?values.map((v,i)=>i<4?v:quantity(v)&&v<=values[i-4]&&((v===0)===(values[i-4]===0))?v:null):null;
+      const candidate=ok?{stamp:t,family,values:normalized,session:p.session,seq:p.seq,tradeSessionDate:p.tradeSessionDate??null,publishedAt:p.publishedAt}:null;
+      if(!slots.has(t))slots.set(t,candidate);
+      else if(JSON.stringify(slots.get(t))!==JSON.stringify(candidate))slots.set(t,null);
+    }
+    const meta=new Map(),safe=dated.map(r=>{
+      if(!Array.isArray(r))return r;
+      const evidence=prices.get(r[0])===1?priceProof(ticker,r,now):null,price=evidence?.ticker===ticker&&evidence.closeTime===r[0]?evidence:null;
+      if(price)verifiedPriceCount++;
+      const got=price?slots.get(r[0]):null,p=got&&(got.tradeSessionDate==null||price.tradeSessionDate==null||got.tradeSessionDate===price.tradeSessionDate)?got:null;
+      if(p)meta.set(r[0],p);
+      return [...r.slice(0,10),...(p?p.values:Array(8).fill(null))];
+    });
+    return {rows:safe,meta,count:meta.size,verifiedPriceCount};
+  }
+  function nativePair(meta,before,after){
+    if(meta==null)return true; // retrospective local archive, not a session-proven native packet
+    const a=meta.get(before),b=meta.get(after);
+    return !!a&&!!b&&a.family===b.family&&a.session===b.session&&a.tradeSessionDate===b.tradeSessionDate&&b.seq===a.seq+1&&publicationNs(b.publishedAt)>=publicationNs(a.publishedAt)&&sideTotals(a.values).agreed&&sideTotals(b.values).agreed;
+  }
+  // Export provenance after the existing columns; do not make CSV consumers infer quality.
+  const fyCsvQualityFields=Object.freeze(['Качество FUTOI M5','SYSTIME FUTOI','sess_id','SEQNUM','TRADE_SESSION_DATE']);
+  function csvProvenance(bar,meta,demo=false){
+    const blank=label=>[label,null,null,null,null];
+    if(demo)return blank('ДЕМО — синтетические данные');
+    if(meta!=null){
+      const p=meta.get(bar?.t);
+      if(!p)return blank('Нет подтверждённого сочетания цены и FUTOI');
+      const pair=Array.isArray(bar?.d)&&bar.d.slice(0,4).every(known);
+      return ['MOEX пакет — ретроспектива · '+(pair?'Δ M5 подтверждена парой':'Δ M5 недоступна'),p.publishedAt,p.session,p.seq,p.tradeSessionDate??null];
+    }
+    return blank(bar?.f?.some(known)?'Локальный источник — ретроспектива · публикация и сессия не подтверждены':'Нет наблюдения FUTOI');
+  }
+  // Separate aggregation per exact series prevents a mixed OHLC/volume bucket at a roll.
+  function rollSamples(plan,raw,cur,frame,aggregateFn,provenance=null){
+    const right=build(raw,cur,frame,aggregateFn,plan?.boundary||'',cur,provenance).map(b=>({...b,series:plan?.code||null,plot:plotted(b)}));
+    if(!plan?.ok)return right;
+    return [...build(plan.previous,plan.before,frame,aggregateFn,'',cur).map(b=>({...b,series:plan.prior,plot:plotted(b,plan.shift),visualShift:plan.shift})),
+      ...right.map((b,i)=>i===0?{...b,seam:true,d:Array(8).fill(null),avd:Array(4).fill(null)}:b)];
   }
   // Aggregate price only for the chosen display TF. A sample's Δ М5 always compares two
   // adjacent five-minute raw rows, including at the end of a 15/60/1440-minute bucket.
-  function build(all,visible,frame,aggregateFn,boundary='',anchorRows=visible) {
+  function build(all,visible,frame,aggregateFn,boundary='',anchorRows=visible,provenance=null) {
     const field=r=>metrics(r), co=aggregateFn(visible,frame);
     const anchor=anchorRows.find(hasSnapshot),base=field(anchor);
     const index=new Map(all.map((r,i)=>[r[0],i]));
     return co.map(b=>{
       const i=index.get(b.t),r=all[i],p=all[i-1];
       const f=field(r),a=ratios(f);
-      const contiguous=r&&p&&b.t!==boundary&&p[0].slice(0,10)===r[0].slice(0,10)&&timeMs(r[0])-timeMs(p[0])===300000;
+      const contiguous=r&&p&&b.t!==boundary&&p[0].slice(0,10)===r[0].slice(0,10)&&timeMs(r[0])-timeMs(p[0])===300000&&nativePair(provenance,p[0],r[0]);
       const before=contiguous?field(p):Array(8).fill(null),d=delta(f,before),avd=delta(a,ratios(before));
       return {...b,f,a,d,avd,cum:anchor&&b.t>=anchor[0]?delta(f,base):Array(8).fill(null),seam:b.t===boundary};
     });
@@ -75,7 +188,7 @@
     return list.sort((a,b)=>b.size-a.size||b.j-a.j).slice(0,Math.min(100,Math.ceil(samples.length*.05)));
   }
   if(typeof module!=='undefined' && module.exports && typeof document==='undefined'){
-    module.exports={metrics,ratios,snapshotContext,compareSnapshots,sideTotals,rolled,build,detections,minus,plus};return;
+    module.exports={metrics,ratios,snapshotContext,compareSnapshots,sideTotals,seriesCode,seriesFamily,seriesChoices,priorQuarter,availableRoll,planRoll,rollSamples,nativeRows,nativePair,fyCsvQualityFields,csvProvenance,build,detections,minus,plus};return;
   }
   const oldPanes=panes, oldOpenData=openData;
   const sides=['Физлица · лонг','Физлица · шорт','Юрлица · лонг','Юрлица · шорт'];
@@ -86,10 +199,101 @@
   if(Array.isArray(pref?.signals)&&pref.signals.length===3)signalTypes=pref.signals.map(Boolean);
   let cumulative=!!pref?.cum, chartSize=clamp(Number(pref?.chartSize)||156,24,480), shelf='',tableMode=0,tp=0,firstBar=0,cursor=null,selected=null;
   let previous=null,joinKey=0,rolling=false,busy=false,model=null,chartsFY=[],hits=[],hitMap=new Map(),paintPending=false;
-  function save(){storeLocal('fy3',{show,heights,cum:cumulative,chartSize,signals:signalTypes})}
+  function save(){storeLocal('fy3',{show,heights,cum:cumulative,chartSize,signals:signalTypes,family:wantedFamily,series:wantedCode})}
   const E=s=>document.getElementById(s),F=x=>!known(x)?'—':x.toLocaleString('ru-RU',{maximumFractionDigits:2}),S=x=>x>0?'+'+F(x):F(x);
   const bu=(k,t)=>'<button type="button" id="'+k+'">'+t+'</button>';
   const labelsFY=['По бару','Накопительно','Счета'];
+  // Selection is independent of the currently loaded chart. Never silently show its other family.
+  let wantedFamily=Object.hasOwn(FAMILY_LABELS,pref?.family)?pref.family:null,
+      wantedCode=seriesFamily(pref?.series)===wantedFamily?seriesCode(pref.series):null,
+      pickEpoch=0,pickLoading=false,familyMessage='',rollMessage='';
+  const four=new Set(['SiH7','CRH7','CNYRUBF','USDRUBF']);
+  const feed25=()=>globalThis.siLocalFeed;
+  function choices25(f=wantedFamily){
+    return seriesChoices(f,{current:contract,catalogue:typeof catalog!=='undefined'?catalog:[],
+      options:Array.from(E('ticker')?.options||[]).map(o=>o.value),memory:feed25()?.inventory?.()||[]});
+  }
+  function ensureChoice(){
+    if(!wantedFamily)wantedFamily=seriesFamily(contract)||'SI';
+    if(!wantedCode&&seriesFamily(contract)===wantedFamily)wantedCode=seriesCode(contract);
+  }
+  function matches25(){return !!wantedCode&&wantedCode===seriesCode(contract)&&seriesFamily(contract)===wantedFamily;}
+  function blockedReplay(){return E('replay')?.hidden===false||E('si-hist24')?.open===true;}
+  function clearRoll(){++joinKey;previous=null;rolling=false;busy=false;rollMessage='';model=null;}
+  function selectFamily(f){
+    if(!Object.hasOwn(FAMILY_LABELS,f)||f===wantedFamily)return;
+    ++pickEpoch;pickLoading=false;wantedFamily=f;const list=choices25(f);
+    wantedCode=seriesFamily(contract)===f?seriesCode(contract):list.length===1?list[0].code:null;
+    familyMessage='';clearRoll();cursor=null;selected=null;shelf='';tp=0;save();fresh();firstBar=maxStart();render();
+  }
+  function selectCode(v){
+    const c=seriesCode(v);wantedCode=c&&seriesFamily(c)===wantedFamily?c:null;
+    familyMessage=wantedCode?'':'Введите точный биржевой код выбранного семейства.';
+    ++pickEpoch;pickLoading=false;clearRoll();cursor=null;selected=null;shelf='';tp=0;save();fresh();firstBar=maxStart();render();
+  }
+  function syncChart(){
+    const f=seriesFamily(contract);if(!f)return;
+    ++pickEpoch;pickLoading=false;wantedFamily=f;wantedCode=seriesCode(contract);familyMessage='';
+    clearRoll();cursor=null;selected=null;shelf='';tp=0;save();fresh();firstBar=maxStart();render();
+  }
+  function familyControls(){
+    ensureChoice();const opts=choices25(),join=rollCheck(),matching=matches25()&&!blockedReplay(),period=matching&&bars.length?bars[0].t.slice(0,10)+' — '+bars.at(-1).t.slice(0,10):'не загружен';
+    const f=feed25()?.getState?.(),label=matching?(f?.ticker===contract?f.label:(online?'MOEX AlgoPack':'Архив')):'другая серия не подставляется';
+    return '<div class="band" id="fy25Families"><label>Инструмент <select id="fy25Family" aria-label="Семейство FUTOI">'+Object.entries(FAMILY_LABELS).map(([v,t])=>'<option value="'+v+'"'+(v===wantedFamily?' selected':'')+'>'+escapeHtml(t)+'</option>').join('')+'</select></label>'+
+      '<label>Точная серия цены <input id="fy25Series" list="fy25SeriesChoices" maxlength="7" autocomplete="off" value="'+escapeHtml(wantedCode||'')+'" placeholder="Код контракта" aria-label="Точная серия цены"></label>'+
+      '<datalist id="fy25SeriesChoices">'+opts.map(x=>'<option value="'+escapeHtml(x.code)+'" label="'+escapeHtml(x.sources.join(' · ')+' '+x.dates.join(' · '))+'"></option>').join('')+'</datalist>'+
+      bu('fy25Open',matching?'Обновить серию':'Открыть серию')+bu('fy25Connect','Подключить AlgoPack')+bu('fy25Current','Использовать текущий график')+bu('fy25Futoi','Данные Ф/Ю')+
+      '<span id="fy25Period">Период: '+escapeHtml(period)+'</span></div>'+
+      '<p class="small" id="fy25FamilyStatus" role="status">'+escapeHtml(blockedReplay()?'F&Y недоступен во время повтора, чтобы не раскрыть будущие снимки.':familyMessage||(matching?'Выбрано семейство '+wantedFamily+' · Цена '+wantedCode+' · '+label+'. Позиции FUTOI относятся ко всему семейству, не к отдельной экспирации.':'Выбрано семейство '+wantedFamily+'. Показан только этот источник после загрузки точной серии; данные текущего графика '+(contract||'—')+' скрыты.'))+'</p>'+
+      (matching&&online?'<p class="small" id="fy25NativeProof">Только FIZ+YUR из проверенных пакетов MOEX с точным временем M5: '+(model?.native?.count||0)+' из '+(raw?.length||0)+' строк; точных ценовых M5 TradeStats '+(model?.native?.verifiedPriceCount||0)+'. Для остальных ценовых строк позиции не подставляются; сами цены показаны как legacy/ретроспектива. Независимые от исходных legacy-полей. Δ — соседние SEQNUM одной сессии, баланс сторон; торговая дата и публикация показаны при наличии. Ретроспектива: снимок мог быть опубликован после свечи.</p>':matching?'<p class="small">Локальные/архивные позиции FUTOI в F&Y показаны ретроспективно: публикация и торговая сессия этим окном не подтверждены. Сигналы — оценки, не подтверждённые контрагенты.</p>':'')+
+      '<div class="band" id="fy25Roll">'+check('roll',busy?'Читаем предыдущую серию…':'Склейка роллов',rolling)+'<span id="fy25RollStatus">'+escapeHtml(rollMessage||join.reason)+'</span></div>';
+  }
+  async function openSelected(){
+    if(pickLoading||blockedReplay())return;
+    const k=seriesCode(E('fy25Series')?.value||wantedCode);
+    if(!k||seriesFamily(k)!==wantedFamily){familyMessage='Укажите точную серию выбранного семейства.';render();return;}
+    if(wantedCode!==k){clearRoll();cursor=null;selected=null;shelf='';tp=0;}wantedCode=k;model=null;save();const ticket=++pickEpoch;pickLoading=true;familyMessage='Открываем '+k+' только через выбранный источник…';render();
+    try{
+      if(k===seriesCode(contract)&&bars.length&&typeof load==='function')await load(true);
+      else if(four.has(k)&&typeof feed25()?.switchTicker==='function')await feed25().switchTicker(k);
+      else if(!online&&(feed25()?.getState?.()?.kind!=='local')&&typeof catalog!=='undefined'&&catalog.some(r=>seriesCode(r[0])===k)&&Array.from(E('ticker')?.options||[]).some(o=>seriesCode(o.value)===k)&&typeof load==='function'){
+        const t=E('ticker'),option=Array.from(t.options).find(o=>seriesCode(o.value)===k);t.value=option.value;range();await load(true);
+      }else if(typeof connection==='function'){
+        // For RI and other native quarterly symbols use the existing exact-code,
+        // user-confirmed AlgoPack dialog, never alias to the four tick feed instruments.
+        connection(k);familyMessage='Укажите период в диалоге AlgoPack и загрузите '+k+'.';
+      }else familyMessage='Нет поддерживаемого источника для '+k+'.';
+      if(ticket!==pickEpoch)return;
+      if(matches25()&&bars.length){
+        familyMessage='Открыта '+k+' · '+(feed25()?.getState?.()?.label||'загруженный источник')+'.';
+        // Existing local source loader deliberately returns to Cluster. Only restore
+        // F&Y for our own still-current explicit action; a user navigation cancels it.
+        if(page.selectedIndex===0){page.selectedIndex=1;renderPage();}
+      }else if(!familyMessage.startsWith('Укажите'))familyMessage='Нет загруженных данных '+k+'. Выберите источник/период; старый график не используется для этого семейства.';
+    }catch{if(ticket===pickEpoch)familyMessage='Не удалось открыть '+k+'. Данные другого семейства не использованы.';}
+    finally{if(ticket===pickEpoch){pickLoading=false;model=null;if(page.selectedIndex===1)render();}}
+  }
+  function bindFamily(){
+    const join=rollCheck(),matching=matches25(),valid=!!wantedCode&&seriesFamily(wantedCode)===wantedFamily;
+    E('fy25Family').disabled=pickLoading;E('fy25Family').onchange=e=>selectFamily(e.target.value);
+    E('fy25Series').disabled=pickLoading;E('fy25Series').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();openSelected();}};
+    E('fy25Series').oninput=e=>{const c=seriesCode(e.target.value),ok=!!c&&seriesFamily(c)===wantedFamily,changed=c!==wantedCode;
+      E('fy25Open').disabled=!ok||pickLoading||blockedReplay();E('fy25Open').textContent=changed?'Открыть серию':'Обновить серию';E('fy25Connect').disabled=!ok||typeof connection!=='function'||blockedReplay();
+      for(const id of ['fy3Controls','fy3Wrap','fy3Table']){const el=E(id);if(el&&changed)el.hidden=true;}
+      if(changed){E('roll').disabled=true;E('fy25Futoi').disabled=true;E('fy25Current').disabled=!seriesFamily(contract);E('fy25FamilyStatus').textContent='Код изменён. Нажмите «Открыть серию»; старые значения скрыты.';}else if(E('fy3Wrap')?.hidden){render();E('fy25Series')?.focus();}
+    };
+    E('fy25Open').disabled=!valid||pickLoading||blockedReplay();
+    E('fy25Open').onclick=openSelected;
+    E('fy25Connect').disabled=!valid||pickLoading||typeof connection!=='function'||blockedReplay();
+    E('fy25Connect').onclick=()=>{if(blockedReplay())return;const k=seriesCode(E('fy25Series').value);if(!k||seriesFamily(k)!==wantedFamily)return;if(wantedCode!==k){clearRoll();cursor=null;selected=null;shelf='';tp=0;}wantedCode=k;save();model=null;render();connection(k);};
+    E('fy25Current').disabled=!seriesFamily(contract)||pickLoading||matching;E('fy25Current').onclick=syncChart;
+    E('fy25Futoi').disabled=!matching||!four.has(wantedCode)||!globalThis.siFyDualUIV23?.open||blockedReplay();
+    E('fy25Futoi').title=E('fy25Futoi').disabled?'Локальный слой FUTOI доступен только подтверждённым четырём источникам. Для других серий загрузите точный контракт через AlgoPack.':'Независимые снимки FUTOI текущей серии';
+    E('fy25Futoi').onclick=()=>{if(!blockedReplay())globalThis.siFyDualUIV23?.open?.();};
+    E('roll').disabled=busy||!join.ok||blockedReplay();E('roll').onchange=joinRoll;
+    E('roll').parentElement.title=join.reason;
+  }
+
   // Small scoped table renderer: distinguish a missing observation from a genuine zero.
   function fyTable(cols,rows,opts={}) {
     return '<div class="scroll"><table><thead><tr>'+cols.map(t=>'<th>'+escapeHtml(t)+'</th>').join('')+
@@ -100,6 +304,7 @@
       }).join('')+'</tr>').join('')+'</tbody></table></div>';
   }
   const css=document.createElement('style');css.textContent=`
+    #fy25Families{flex-wrap:wrap;gap:7px}#fy25Families label{display:flex;align-items:center;gap:4px}#fy25Series{width:7.5rem}#fy25RollStatus{font-size:12px;color:#c3d6e9;white-space:normal;overflow-wrap:anywhere}#fy25FamilyStatus{overflow-wrap:anywhere}
     #fy3Wrap{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
     #fy3Wrap.fy3Open{grid-template-columns:minmax(0,1fr) minmax(280px,345px)}
     #fy3Side{background:#1b2230;border-left:1px solid #364059;min-width:0;position:sticky;top:0;max-height:calc(100dvh - 100px);overflow:auto}
@@ -119,18 +324,22 @@
       #fy3Clock{margin-left:0}#fy3Controls,#fy3Controls label{font-size:12px}.fy3Flags{padding:3px 7px}}
   `;document.head.append(css);
   function fresh() {
-    const a=bars[0]?.key?.split('/')[0]||id('start').value,z=bars.at(-1)?.t?.slice(0,10)||id('end').value;
-    if(model && model.src===raw && model.barRef===bars && model.pr===previous && model.frame===tf)return;
-    const cur=raw.filter(r=>r[0].slice(0,10)>=a&&r[0].slice(0,10)<=z),adj=previous?rolled(previous,cur):[];
-    const rows=adj.length?[...adj,...cur]:cur, all=adj.length?[...adj,...raw.filter(r=>r[0]>adj.at(-1)[0])]:raw;
-    const sample=build(all,rows,tf,aggregate,adj.length?cur[0][0]:'',cur);
-    model={src:raw,barRef:bars,pr:previous,frame:tf,rows,all,cur,sample,anchor:cur.find(hasSnapshot)?.[0],adjusted:adj.length,split:cur[0]?.[0]};
+    ensureChoice();
+    const a=bars[0]?.key?.split('/')[0]||id('start')?.value||'',z=bars.at(-1)?.t?.slice(0,10)||id('end')?.value||'';
+    const match=matches25()&&!blockedReplay(),choice=wantedCode;
+    if(model && model.src===raw && model.barRef===bars && model.pr===previous && model.frame===tf&&model.match===match&&model.choice===choice)return;
+    const native=match&&online?nativeRows(contract,raw,globalThis.siFutoiContextV11?.chartObservations?.(contract,raw,'moex')||[],Date.now(),globalThis.siGtcDataV12?.nativePriceObservation||(()=>null)):null;
+    const actual=native?.rows||raw;
+    const cur=match?actual.filter(r=>r[0].slice(0,10)>=a&&r[0].slice(0,10)<=z):[];
+    const plan=match&&previous?.ok&&previous.boundary===cur[0]?.[0]?previous:null,prior=plan?.before||[];
+    const rows=[...prior,...cur],sample=cur.length?rollSamples(plan,actual,cur,tf,aggregate,native?.meta??null).map(b=>({...b,series:b.series||choice})): [];
+    model={src:raw,actual,native,barRef:bars,pr:previous,frame:tf,match,choice,rows,prior,priorSource:plan?.previous||[],cur,sample,anchor:cur.find(hasSnapshot)?.[0],adjusted:prior.length,split:cur[0]?.[0],plan};
   }
   const stepCount=()=>Math.min(model.sample.length,chartSize);
   const maxStart=()=>Math.max(0,model.sample.length-chartSize);
   const currentView=()=>page.selectedIndex===1&&!!E('fy3ChartList');
   function repaintSoon(){if(paintPending)return;paintPending=true;requestAnimationFrame(()=>{paintPending=false;if(currentView())paint()})}
-  function val(b,i){return i<0?b.p:i<8?((cumulative?b.cum:b.d)[i]):i<10?b.a[i-6]:b.avd[i-8];}
+  function val(b,i){return i<0?(b.plot?.p??b.p):i<8?((cumulative?b.cum:b.d)[i]):i<10?b.a[i-6]:b.avd[i-8];}
   function paint(){
     if(!currentView()||!model)return;
     const shown=model.sample.slice(firstBar,firstBar+chartSize),j=clamp(cursor??shown.length-1,0,shown.length-1),active=shown[j];if(!active)return;
@@ -141,9 +350,9 @@
       if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;
       const g=canvas.getContext('2d');g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,w,h);
       const values=shown.map(b=>val(b,i)),available=values.filter(known),curve=i===8||i===9||(cumulative&&i>=0&&i<8);
-      k.textContent=(i<0?contract+' · Цена':names[i])+'   '+(i<0||i===8||i===9?F:S)(values[j]);
+      k.textContent=(i<0?(active.series||contract)+' · Цена'+(active.visualShift!==undefined?' (визуально '+S(active.visualShift)+', исходная '+F(active.p)+')':''):names[i])+'   '+(i<0||i===8||i===9?F:S)(values[j]);
       if(!available.length){g.fillStyle='#98a6bf';g.fillText('Нет данных FUTOI в видимом интервале',10,h/2+6);continue;}
-      let low=i<0?Math.min(...shown.map(b=>b.l)):Math.min(...available),high=i<0?Math.max(...shown.map(b=>b.h)):Math.max(...available);
+      let low=i<0?Math.min(...shown.map(b=>b.plot?.l??b.l)):Math.min(...available),high=i<0?Math.max(...shown.map(b=>b.plot?.h??b.h)):Math.max(...available);
       if(i>=0&&!curve){low=Math.min(0,low);high=Math.max(0,high);}
       if(high===low){high+=1;low-=1;}
       const width=Math.max(1,w-68),dx=width/shown.length,y=v=>h-12-(h-38)*(v-low)/(high-low),x=v=>(v+.5)*dx;
@@ -152,8 +361,8 @@
       if(i>=0&&!curve)g.fillRect(0,y(0),width,1);
       for(let n=0;n<shown.length;n++){
         const v=values[n],b=shown[n],cx=x(n);if(!known(v))continue;
-        if(i<0){const c=b.p>=b.o?up:down;g.fillStyle=c;g.fillRect(cx,y(b.h),1,Math.max(1,y(b.l)-y(b.h)));g.fillRect(cx-dx*.32,Math.min(y(b.o),y(b.p)),Math.max(1,dx*.64),Math.max(1,Math.abs(y(b.p)-y(b.o))));
-          const marker=hitMap.get(firstBar+n);if(marker){g.fillStyle=sigColors[marker.i];g.beginPath();g.arc(cx,Math.max(22,y(b.h)-4),3.1,0,7);g.fill();}
+        if(i<0){const q=b.plot||b,c=q.p>=q.o?up:down;g.fillStyle=c;g.fillRect(cx,y(q.h),1,Math.max(1,y(q.l)-y(q.h)));g.fillRect(cx-dx*.32,Math.min(y(q.o),y(q.p)),Math.max(1,dx*.64),Math.max(1,Math.abs(y(q.p)-y(q.o))));
+          const marker=hitMap.get(firstBar+n);if(marker){g.fillStyle=sigColors[marker.i];g.beginPath();g.arc(cx,Math.max(22,y(q.h)-4),3.1,0,7);g.fill();}if(b.seam){g.fillStyle='#ffcb74';g.fillRect(cx-dx*.5,0,1,h);}
         }else if(curve){
           const c=i%2?'#ee8897':'#4cc7b1';g.fillStyle=c;g.fillRect(cx-1,y(v)-1,2,2);
           if(n&&known(values[n-1])&&!b.seam&&shown[n-1].t.slice(0,10)===b.t.slice(0,10)&&timeMs(b.t)-timeMs(shown[n-1].t)<=tf*60000){
@@ -170,17 +379,25 @@
     grip.onlostpointercapture=()=>{if(drag){drag=null;save();}};
     grip.onkeydown=e=>{const shift={ArrowUp:-12,ArrowDown:12}[e.key];if(shift){e.preventDefault();set(heights[ix]+shift);save();}};
   }
-  const familyCode=k=>/^(Si|CR|RI)[FGHJKMNQUVXZ][0-9]$/.exec(k||'')?.[1]||null;
-  const optsJoin=()=>!online&&familyCode(contract)&&catalog.some((c,i)=>c[0]===contract&&familyCode(catalog[i+1]?.[0])===familyCode(contract))&&raw[0]?.[0].slice(0,10)===bars[0]?.t.slice(0,10);
-  async function join(){
-    if(rolling){previous=null;rolling=false;busy=false;++joinKey;fresh();firstBar=maxStart();render();return;}
-    const idx=catalog.findIndex(v=>v[0]===contract);if(!optsJoin()||idx<0)return;
-    const key=++joinKey,k=contract,b=bars;busy=true;render();
-    try{const response=await fetch('data/'+catalog[idx+1][0]+'.bin');if(!response.ok)throw Error();
+  function rollCheck(){
+    if(!matches25())return {ok:false,reason:'Откройте точную серию выбранного семейства.'};
+    const s=feed25()?.getState?.(),demo=globalThis.siReleaseMarkerDemo?.active?.()===true||/демо|demo|учебн/i.test(String(s?.label||''));
+    return availableRoll({ticker:contract,current:raw,visible:bars,catalogue:typeof catalog!=='undefined'?catalog:[],live:online,demo,source:s?.kind||'archive'});
+  }
+  async function joinRoll(){
+    if(rolling){clearRoll();fresh();firstBar=maxStart();render();return;}
+    const info=rollCheck();if(!info.ok||blockedReplay())return;
+    const key=++joinKey,k=contract,b=bars,r=raw;busy=true;rollMessage='Читаем только подтверждённый архив '+info.prior+'…';render();
+    try{
+      const response=await fetch('data/'+encodeURIComponent(info.prior)+'.bin',{credentials:'same-origin',mode:'same-origin',redirect:'error'});if(!response.ok||!response.body)throw Error();
       const p=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json();
-      if(key!==joinKey||k!==contract||b!==bars||page.selectedIndex!==1)return;
-      previous=p;rolling=true;fresh();firstBar=maxStart();
-    }catch{if(key===joinKey&&currentView())notify('Не удалось прочитать предыдущую серию');}
+      if(key!==joinKey||k!==contract||b!==bars||r!==raw||!matches25()||page.selectedIndex!==1||blockedReplay())return;
+      if(info.count!==null&&p?.length!==info.count){rollMessage='Число строк предыдущего архива не соответствует каталогу. Склейка не выполнена.';return;}
+      const plan=planRoll(k,info.prior,p,raw);
+      if(!plan.ok){rollMessage=plan.reason;return;}
+      previous=plan;rolling=true;rollMessage='Одна смежная пара '+plan.prior+' → '+plan.code+' · совместное закрытие '+plan.boundary+' МСК · сдвиг отображения '+S(plan.shift)+'. Исходный OHLC, объём, ОИ/FUTOI и CSV не изменены.';
+      model=null;fresh();firstBar=maxStart();
+    }catch{if(key===joinKey&&currentView())rollMessage='Не удалось прочитать предыдущую серию. История не реконструирована.';}
     finally{if(key===joinKey){busy=false;if(currentView())render();}}
   }
   function showSide(s){shelf=shelf===s?'':s;selected=null;render();}
@@ -188,15 +405,17 @@
     const asOf=selected??model.rows.at(-1)?.[0];if(!asOf)return '<p>Нет наблюдений.</p>';
     // Joining contract prices must not change the base for the current contract's dates.
     const beforeRoll=model.adjusted&&asOf<model.split;
-    const {last,previous:p,previousDay}=snapshotContext(beforeRoll?model.all:model.src,beforeRoll?model.rows:model.cur,asOf);
-    if(!last)return '<p>К '+escapeHtml(asOf)+' снимков FUTOI нет.</p>';
+    const {last,previous:p,previousDay}=snapshotContext(beforeRoll?model.priorSource:model.actual,beforeRoll?model.prior:model.cur,asOf);
+    if(!last)return '<p>К '+escapeHtml(asOf)+' подтверждённых снимков FUTOI нет.</p>';
     const c=compareSnapshots(last,p),{now,base}=c;
     const titles=['Кол-во позиций','Оперативно к пред. закрытию','Кол-во лиц','Изм. лиц','Средний контракт/счёт','Изм. средней позиции/лицо'];
     const rows=c.matrix.map((v,i)=>[titles[i],...v]);
     const checkRows=[['Σ Лонги',now.long,base.long,c.longDelta],['Σ Шорты',now.short,base.short,c.shortDelta],
       ['Баланс (Л − Ш)',now.balance,base.balance,minus(now.balance,base.balance)],
       ['Чистый ΔОИ (одна сторона)',null,null,c.netOi]];
+    const proof=model.native?.meta.get(last[0]);
     return '<p class="fy3Lead"><strong>'+escapeHtml(last[0])+'</strong> МСК · '+(selected?'снимок к выбранному бару':'последний сопоставленный снимок FUTOI')+'</p>'+
+      (proof?'<p>Пакет MOEX '+escapeHtml(proof.family)+' · SYSTIME '+escapeHtml(proof.publishedAt)+' · sess_id '+proof.session+' · SEQNUM '+proof.seq+' · торговая дата '+escapeHtml(proof.tradeSessionDate||'не указана')+'. Ретроспективное наблюдение.</p>':'<p>Локальный источник: время публикации и торговая сессия не подтверждены этим окном; данные ретроспективны.</p>')+
       (last[0]!==asOf?'<p>На '+escapeHtml(asOf)+' снимка нет. Ниже последний доступный, не текущие значения.</p>':'')+
       '<p>База «пред. закрытие»: '+(p?escapeHtml(p[0])+' МСК, последний согласованный (Σ Л = Σ Ш) снимок предыдущей загруженной даты.':previousDay?'нет согласованного снимка за '+escapeHtml(previousDay)+'.':'предыдущая дата не загружена.')+'</p>'+
       fyTable(['Показатель','Ф.Лонг','Ф.Шорт','Ю.Лонг','Ю.Шорт'],rows,{format:(j,i)=>i?([1,3,5].includes(j)?S:F):String})+
@@ -219,20 +438,24 @@
   }
   function tableData() {
     const compact=['Ф.Лонг','Ф.Шорт','Ю.Лонг','Ю.Шорт'];
-    if(tableMode===0)return {hdr:['Время МСК','O','H','L','C','Объём','Δ объёма','ОИ серии',...compact.map(x=>'Δ М5 '+x)],vals:b=>[b.t,b.o,b.h,b.l,b.p,b.v,b.delta,b.oi,...b.d.slice(0,4)]};
-    if(tableMode===1)return {hdr:['Время МСК',...compact.map(x=>x+' контр.'),...compact.map(x=>'Δ от базы '+x),'Нетто Ф','Нетто Ю'],vals:b=>[b.t,...b.f.slice(0,4),...b.cum.slice(0,4),minus(b.f[0],b.f[1]),minus(b.f[2],b.f[3])]};
-    return {hdr:['Время МСК',...compact.map(x=>x+' счетов'),...compact.map(x=>'Δ М5 '+x),...compact.map(x=>x+' контр./счёт')],vals:b=>[b.t,...b.f.slice(4),...b.d.slice(4),...b.a]};
+    if(tableMode===0)return {hdr:['Время МСК','Серия','O','H','L','C','Объём','Δ объёма','ОИ серии',...compact.map(x=>'Δ М5 '+x)],vals:b=>[b.t,b.series,b.o,b.h,b.l,b.p,b.v,b.delta,b.oi,...b.d.slice(0,4)]};
+    if(tableMode===1)return {hdr:['Время МСК','Серия',...compact.map(x=>x+' контр.'),...compact.map(x=>'Δ от базы '+x),'Нетто Ф','Нетто Ю'],vals:b=>[b.t,b.series,...b.f.slice(0,4),...b.cum.slice(0,4),minus(b.f[0],b.f[1]),minus(b.f[2],b.f[3])]};
+    return {hdr:['Время МСК','Серия',...compact.map(x=>x+' счетов'),...compact.map(x=>'Δ М5 '+x),...compact.map(x=>x+' контр./счёт')],vals:b=>[b.t,b.series,...b.f.slice(4),...b.d.slice(4),...b.a]};
   }
   function dataTable(){
     const zone=E('fy3Table');if(!zone)return;const {hdr,vals}=tableData(),n=model.sample.length,size=60,count=Math.max(1,Math.ceil(n/size));tp=clamp(tp,0,count-1);
     const arr=model.sample.slice(Math.max(0,n-(tp+1)*size),n-tp*size).reverse().map(vals);
     zone.innerHTML='<div class="band fy3TabNav">'+labelsFY.map((s,i)=>'<button id="fy3Tab'+i+'" aria-pressed="'+(i===tableMode)+'">'+s+'</button>').join('')+bu('fy3Back','← Новее')+'<span>'+(tp+1)+' / '+count+'</span>'+bu('fy3Next','Старее →')+bu('fy3Csv','CSV: все строки')+'</div>'+
-      '<p>'+(tableMode===0?'Цена и объём за выбранный ТФ; изменение позиций за последние 5 минут бара.':tableMode===1?'Остатки и их разность с первым доступным снимком в периоде: '+(model.anchor||'—')+'.':'Число счетов, его изменение за 5 минут и контракты на счёт. Счета по сторонам не суммируются как уникальные участники.')+'</p>'+fyTable(hdr,arr,{format:(j,i)=>i===0?String:/^Δ/.test(hdr[i])?S:F,
-        reason:(j,i)=>i>0&&((tableMode===0&&i>=8)||(tableMode!==0))&&!model.sample[n-tp*size-1-j]?.f.some(known)?'Нет снимка на это время':'Нет значения или подходящей базы'});
+      '<p>'+(tableMode===0?'Исходные, несклеенные OHLC и объём точной серии за выбранный ТФ; изменение позиций семейства за последние 5 минут бара.':tableMode===1?'Остатки и их разность с первым доступным снимком в периоде: '+(model.anchor||'—')+'.':'Число счетов, его изменение за 5 минут и контракты на счёт. Счета по сторонам не суммируются как уникальные участники.')+'</p>'+fyTable(hdr,arr,{format:(j,i)=>i<2?String:/^Δ/.test(hdr[i])?S:F,
+        reason:(j,i)=>i>0&&((tableMode===0&&i>=9)||(tableMode!==0))&&!model.sample[n-tp*size-1-j]?.f.some(known)?'Нет снимка на это время':'Нет значения или подходящей базы'});
     labelsFY.forEach((s,i)=>E('fy3Tab'+i).onclick=()=>{tableMode=i;tp=0;dataTable();});
     E('fy3Back').disabled=!tp;E('fy3Next').disabled=tp===count-1;
     E('fy3Back').onclick=()=>{tp--;dataTable()};E('fy3Next').onclick=()=>{tp++;dataTable()};
-    E('fy3Csv').onclick=()=>downloadCSV([hdr,...model.sample.map(vals)],contract+'-FY-'+['bars','cumulative','accounts'][tableMode]);
+    E('fy3Csv').onclick=()=>{
+      const demo=globalThis.siReleaseMarkerDemo?.active?.()===true||/демо|demo|учебн/i.test(String(feed25()?.getState?.()?.label||''));
+      const quality=model.native?.meta??null;
+      downloadCSV([[...hdr,...fyCsvQualityFields],...model.sample.map(b=>[...vals(b),...csvProvenance(b,quality,demo)])],contract+'-FY-'+['bars','cumulative','accounts'][tableMode]);
+    };
   }
   function settings(){
     const groups=[['Открытый интерес',0,4],['Счета',4,8],['Средний контракт/счёт',8,10],['Изм. средней позиции/лицо',10,12]];
@@ -243,19 +466,19 @@
   }
   let tableOpen=false;
   function render(){
-    fresh();if(!model?.sample.length)return;
+    fresh();if(!model?.sample.length){workspace.innerHTML=familyControls()+'<section id="fy25Empty"><p>Нет загруженных свечей и наблюдений FUTOI для выбранной точной серии. Другой контракт/семейство не используется.</p></section>';bindFamily();return;}
     firstBar=clamp(firstBar,0,maxStart());hits=detections(model.sample,signalTypes);hitMap=new Map(hits.map(v=>[v.j,v]));
-    workspace.innerHTML='<div class="band" id="fy3Controls"><b>'+escapeHtml(contract)+' · F&Y</b>'+bu('sigs','Сигналы')+bu('dataView','Данные')+bu('fy3ShowTab','Таблица')+bu('panels','Панели ▾')+check('cum','Накопительно',cumulative)+(optsJoin()?check('roll',busy?'Загрузка…':'Склейка роллов',rolling):'')+'<span id="fy3Clock"></span></div>'+
+    workspace.innerHTML=familyControls()+'<div class="band" id="fy3Controls"><b>'+escapeHtml(contract)+' · F&Y</b>'+bu('sigs','Сигналы')+bu('dataView','Данные')+bu('fy3ShowTab','Таблица')+bu('panels','Панели ▾')+check('cum','Накопительно',cumulative)+'<span id="fy3Clock"></span></div>'+
       '<div class="fy3Flags"><span>Метки:</span>'+sigs.map((s,i)=>check('fy3Flag'+i,s,signalTypes[i])).join('')+'</div>'+
       '<div class="band"><label>Окно '+bu('fy3Wider','−')+bu('fy3Narrow','+')+'</label><input id="panRange" aria-label="Начало видимого участка" type="range" min="0" max="'+maxStart()+'" value="'+firstBar+'">'+bu('fy3End','К последним')+'<span id="fy3Window"></span></div>'+
       '<p class="small">'+(cumulative?'Накопительно: изменение от первого доступного снимка ('+(model.anchor||'—')+').':'Столбцы: изменение между соседними снимками М5. На крупном ТФ показаны последние 5 минут бара.')+
-      ' Нажмите на свечу для снимка.'+(model.adjusted?' Начало текущей серии: '+model.split+'. Цены предыдущей серии сдвинуты, объёмы и FUTOI не корректировались.':'')+'</p>'+
+      ' Нажмите на свечу для снимка.'+(model.adjusted?' Начало текущей серии: '+model.split+'. Только отображаемая цена предыдущей серии сдвинута по общему закрытию; таблица/CSV содержат исходный OHLC.':'')+'</p>'+
       '<section id="fy3Table" '+(tableOpen?'':'hidden')+'></section><div id="fy3Wrap"><div id="fy3ChartList"></div><section id="fy3Side"></section></div>';
     E('fy3Window').textContent=stepCount()+' баров';E('sigs').onclick=()=>showSide('signals');E('dataView').onclick=()=>showSide('data');E('panels').onclick=settings;
     E('cum').parentElement.title='Переключить все окна ОИ и счетов между 5-минутными барами со знаком и накопительным итогом от первой доступной точки текущего диапазона.';
     E('cum').onchange=e=>{cumulative=e.target.checked;save();render()};
     E('fy3ShowTab').setAttribute('aria-expanded',tableOpen);E('fy3ShowTab').onclick=()=>{tableOpen=!tableOpen;E('fy3Table').hidden=!tableOpen;E('fy3ShowTab').setAttribute('aria-expanded',tableOpen);if(tableOpen)dataTable();};
-    if(E('roll')){E('roll').onchange=join;E('roll').disabled=busy;}
+    bindFamily();
     sigs.forEach((s,i)=>E('fy3Flag'+i).onchange=e=>{signalTypes[i]=e.target.checked;save();render();});
     E('panRange').oninput=e=>{firstBar=+e.target.value;cursor=null;repaintSoon();};E('fy3End').onclick=()=>{firstBar=maxStart();cursor=null;E('panRange').value=firstBar;repaintSoon();};
     const zoom=factor=>{const end=firstBar+stepCount();chartSize=clamp(Math.round(chartSize*factor),24,480);firstBar=clamp(end-chartSize,0,maxStart());cursor=null;save();render();};
@@ -275,9 +498,10 @@
   }
   panes=function(reset=false){
     if(page.selectedIndex!==1)return oldPanes(reset);
-    if(reset){++joinKey;previous=null;busy=false;rolling=false;cursor=null;selected=null;tp=0;fresh();firstBar=maxStart();}
+    if(reset){clearRoll();cursor=null;selected=null;tp=0;fresh();firstBar=maxStart();}
     render();
   };
   openData=function(signals=false){if(page.selectedIndex!==1)return oldOpenData(signals);shelf=signals?'signals':'data';selected=null;render();};
+  page.addEventListener('change',()=>{if(page.selectedIndex!==1){++pickEpoch;pickLoading=false;}});
   window.addEventListener('resize',repaintSoon);
 })();

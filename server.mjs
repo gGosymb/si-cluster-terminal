@@ -1,4 +1,4 @@
-// Si Cluster v24 local transport. Node built-ins only. Serve on one literal loopback origin.
+// Si Cluster v25 local transport. Node built-ins only. Serve on one literal loopback origin.
 import http from 'node:http';
 import { homedir } from 'node:os';
 import { readFile } from 'node:fs/promises';
@@ -12,7 +12,15 @@ import { createM5Archive } from './lib/m5-archive-v22.mjs';
 import { createFutoiCache } from './lib/futoi-cache-v11.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const PORT = 8781;
+export const PORT = 8782;
+export function localLaunchOptions(args=[]){
+ if(!Array.isArray(args)||args.some(a=>typeof a!=='string')||args.some(a=>!['--open','--options-migration','--port=8781','--port=8782'].includes(a))||new Set(args).size!==args.length)throw Error('Unsupported local launch');
+ const ports=args.filter(a=>a.startsWith('--port='));
+ if(ports.length>1)throw Error('Unsupported local launch');
+ const migrationOnly=args.includes('--options-migration');
+ if(migrationOnly?ports[0]!=='--port=8781':ports.length&&ports[0]!=='--port=8782')throw Error('Unsupported local launch');
+ return {port:migrationOnly?8781:PORT,migrationOnly,open:args.includes('--open')};
+}
 const HOST = '127.0.0.1';
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://api.finam.ru; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const security = {'Cache-Control':'private, no-store, max-age=0','Pragma':'no-cache','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':CSP,'X-Frame-Options':'DENY','Cross-Origin-Resource-Policy':'same-origin'};
@@ -87,9 +95,9 @@ function permittedUpstream(raw,method) {
     '^/iss/datashop/algopack/fo/(?:tradestats|orderstats|obstats)/'+symbol+'\\.json$'
   ].some(rule=>new RegExp(rule).test(u.pathname));
 }
-export async function createTerminalServer({root=HERE, upstreamFetch=globalThis.fetch, recorderDirectory, recorderFetch=globalThis.fetch,futoiCacheRoot=join(process.env.LOCALAPPDATA || root,'SiCluster','FutoiV11'),profitRoot=join(process.env.APPDATA||root,'ProfitChartData','TickData')}={}) {
+export async function createTerminalServer({root=HERE, upstreamFetch=globalThis.fetch, recorderDirectory, recorderFetch=globalThis.fetch,migrationOnly=false,futoiCacheRoot=join(process.env.LOCALAPPDATA || root,'SiCluster','FutoiV11'),profitRoot=join(process.env.APPDATA||root,'ProfitChartData','TickData')}={}) {
   const routes=new Map(await Promise.all(apis.map(async ([path,module,symbol,limit])=>[path,{handle:(await import(pathToFileURL(join(root,'lib',module+'.mjs')).href))[symbol],limit}])));
-  const recorder = recorderDirectory ? createDiskRecorder({
+  const recorder = !migrationOnly&&recorderDirectory ? createDiskRecorder({
     directory: recorderDirectory,
     upstreamFetch: (raw, options = {}) => {
       const url = new URL(raw);
@@ -104,6 +112,10 @@ export async function createTerminalServer({root=HERE, upstreamFetch=globalThis.
   routes.set('/api/futoi-cache',{handle:request=>futoiCache.handle(request),limit:2048});
   const profitArchive=createProfitArchive({root:profitRoot});
   routes.set('/api/profitchart-local',{handle:(request)=>profitArchive.handle(request),limit:8192});
+  // Same-origin archive transfer is deliberately static-only: even a stale
+  // v24 tab with its old token cannot call a market/recorder API here.
+  if(migrationOnly)routes.clear();
+  const staticSecurity=migrationOnly?{...security,'Content-Security-Policy':CSP.replace("connect-src 'self' wss://api.finam.ru","connect-src 'self'")}:security;
   let busy=0;
   const server=http.createServer({maxHeaderSize:16384,headersTimeout:12000,requestTimeout:12000,keepAliveTimeout:5000}, async (req,res)=>{
     const address=server.address();
@@ -119,8 +131,9 @@ export async function createTerminalServer({root=HERE, upstreamFetch=globalThis.
     if(file) {
       if(!['GET','HEAD'].includes(req.method)) return error(res,405,'Метод не поддерживается.',true);
       try {
-        const body=await readFile(join(root,file[0]));
-        res.writeHead(200,{...security,'Content-Type':file[1],'Content-Length':body.length});
+        let body=await readFile(join(root,file[0]));
+        if(migrationOnly&&file[0]==='terminal.html')body=Buffer.from(body.toString('utf8').replace('<body>','<body><div role="status" style="background:#513b20;color:#fff4d0;padding:5px 10px;text-align:center">Перенос архива опционов · Все биржевые API отключены. Откройте Si Option, экспортируйте JSON и остановите этот сервер.</div>'));
+        res.writeHead(200,{...staticSecurity,'Content-Type':file[1],'Content-Length':body.length});
         return res.end(req.method==='HEAD'?undefined:body);
       } catch { return error(res,404,'Файл терминала недоступен.'); }
     }
@@ -160,20 +173,18 @@ if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
     console.error('Нужны Node.js 22 или новее и включённая проверка сертификатов TLS.'); process.exitCode=1;
   } else {
     try {
-      const requestedPort=process.argv.slice(2).find(a=>a.startsWith('--port='));
-      const port=PORT;
-      if(requestedPort && requestedPort!=='--port=8781')throw Error('Unsupported local port');
+      const launch=localLaunchOptions(process.argv.slice(2)),port=launch.port;
       const dataHome=join(process.env.LOCALAPPDATA || process.env.XDG_DATA_HOME || join(homedir(),'.local','share'),'SiClusterPublic');
-      const server=await createTerminalServer({recorderDirectory:join(dataHome,'Recorder'),futoiCacheRoot:join(dataHome,'Futoi')});
+      const server=await createTerminalServer({recorderDirectory:join(dataHome,'Recorder'),futoiCacheRoot:join(dataHome,'Futoi'),migrationOnly:launch.migrationOnly});
       server.once('error',e=>{ console.error(e.code==='EADDRINUSE'?'Выбранный порт занят. Не вводите ключ в неизвестную страницу; остановите другой процесс и повторите запуск.':'Не удалось запустить локальный терминал.');process.exitCode=1; });
       server.listen(port,HOST,()=>{
         const url='http://'+HOST+':'+port+'/';
-        console.log('Si Cluster v24: '+url+'\nДля остановки нажмите Ctrl+C.');
-        if(process.argv.slice(2).includes('--open') && process.platform==='win32' && process.env.SystemRoot) {
+        console.log('Si Cluster v25: '+url+(launch.migrationOnly?'\nРежим переноса опционного архива. Все биржевые API отключены.':'')+'\nДля остановки нажмите Ctrl+C.');
+        if(launch.open && process.platform==='win32' && process.env.SystemRoot) {
           const browser=spawn(join(process.env.SystemRoot,'explorer.exe'),[url],{detached:true,stdio:'ignore',windowsHide:true});
           browser.on('error',()=>console.error('Откройте указанный адрес в браузере вручную.')); browser.unref();
         }
       });
-    } catch { console.error('Файлы терминала не найдены или не читаются. Полностью распакуйте архив.');process.exitCode=1; }
+    } catch(e) { console.error(e?.message==='Unsupported local launch'?'Обычный запуск: порт 8782. Перенос: только --options-migration --port=8781 после ручной остановки v24.':'Файлы терминала не найдены или не читаются. Полностью распакуйте архив.');process.exitCode=1; }
   }
 }
